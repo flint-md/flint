@@ -26,16 +26,71 @@ export interface Vault {
   folderPath?: string;
 }
 
+// JSON Canvas 1.0 Specification Types
+export type CanvasNodeType = 'text' | 'file' | 'link' | 'group' | 'note';
+export type CanvasSide = 'top' | 'right' | 'bottom' | 'left';
+export type CanvasEnd = 'none' | 'arrow';
+
 export interface CanvasCard {
   id: string;
   x: number;
   y: number;
   w: number;
   h: number;
-  type: 'note' | 'text';
+  type: CanvasNodeType;
   noteId?: string;
   content?: string;
+  file?: string;
+  url?: string;
+  label?: string;
+  color?: string; // JSON Canvas 1-6 preset or hex
+  background?: string;
+}
+
+export interface CanvasConnection {
+  id: string;
+  fromCard: string;
+  toCard: string;
+  fromSide: CanvasSide;
+  toSide: CanvasSide;
+  fromEnd?: CanvasEnd;
+  toEnd?: CanvasEnd;
   color?: string;
+  label?: string;
+}
+
+export interface JSONCanvasNode {
+  id: string;
+  type: 'text' | 'file' | 'link' | 'group';
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  color?: string;
+  text?: string;
+  file?: string;
+  subpath?: string;
+  url?: string;
+  label?: string;
+  background?: string;
+  backgroundStyle?: 'cover' | 'ratio' | 'repeat';
+}
+
+export interface JSONCanvasEdge {
+  id: string;
+  fromNode: string;
+  fromSide?: CanvasSide;
+  fromEnd?: CanvasEnd;
+  toNode: string;
+  toSide?: CanvasSide;
+  toEnd?: CanvasEnd;
+  color?: string;
+  label?: string;
+}
+
+export interface JSONCanvasData {
+  nodes: JSONCanvasNode[];
+  edges: JSONCanvasEdge[];
 }
 
 export interface VaultWorkspace {
@@ -45,6 +100,7 @@ export interface VaultWorkspace {
   activeNoteId: string | null;
   hasFolderHandle: boolean;
   canvasCards?: CanvasCard[];
+  canvasConnections?: CanvasConnection[];
 }
 
 export type ViewMode = 'edit' | 'split' | 'preview';

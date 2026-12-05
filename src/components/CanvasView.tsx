@@ -1,1856 +1,2403 @@
-import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
+import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { useStore } from '../store';
-import { FlintLogo } from './FlintLogo';
-import { Grip, RotateCcw, Search, X, Plus, Type, Trash2, FileText } from 'lucide-react';
-import { useTranslation } from 'react-i18next';
-import type { CanvasCard } from '../types';
+import {
+  StickyNote,
+  FileText,
+  Square,
+  Link2,
+  Upload,
+  Download,
+  RotateCcw,
+  Maximize2,
+  Trash2,
+  Copy,
+  Edit3,
+  Eye,
+  ExternalLink,
+  X,
+  Search,
+  Plus,
+  Minus,
+  Settings,
+  Undo2,
+  Redo2,
+  Palette,
+  Grid,
+  Magnet,
+  Lock,
+  Check,
+  Scan
+} from 'lucide-react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import type {
+  CanvasCard,
+  CanvasConnection,
+  CanvasSide,
+  JSONCanvasData,
+  JSONCanvasNode,
+  JSONCanvasEdge
+} from '../types';
 
-// Persistence
+// ============================================================================
+// JSON CANVAS 1.0 SPECIFICATION PALETTE & CONSTANTS
+// ============================================================================
 
-function getCanvasKey(vaultId: string | null) {
-  return `flint-canvas-state-${vaultId || 'default'}`;
+export const CANVAS_COLORS: Record<string, { label: string; border: string; bg: string; text: string }> = {
+  '1': { label: 'Red',    border: '#fb464c', bg: 'rgba(251, 70, 76, 0.07)',  text: '#fb464c' },
+  '2': { label: 'Orange', border: '#e9973f', bg: 'rgba(233, 151, 63, 0.07)', text: '#e9973f' },
+  '3': { label: 'Yellow', border: '#e0de71', bg: 'rgba(224, 222, 113, 0.07)', text: '#e0de71' },
+  '4': { label: 'Green',  border: '#44cf6e', bg: 'rgba(68, 207, 110, 0.07)', text: '#44cf6e' },
+  '5': { label: 'Cyan',   border: '#53dfdd', bg: 'rgba(83, 223, 221, 0.07)', text: '#53dfdd' },
+  '6': { label: 'Purple', border: '#a882ff', bg: 'rgba(168, 130, 255, 0.07)', text: '#a882ff' },
+};
+
+const DEFAULT_BORDER = 'var(--border, #3c3c3c)';
+const DEFAULT_EDGE_COLOR = 'var(--text-muted, #6b6b6b)';
+const ACCENT_COLOR = '#3b82f6';
+const GRID_SIZE = 20;
+
+function resolveColor(key?: string, fallbackBorder = DEFAULT_BORDER) {
+  if (!key) {
+    return {
+      label: 'Default',
+      border: fallbackBorder,
+      bg: 'rgba(255, 255, 255, 0.025)',
+      text: '#999999',
+      isThemed: false,
+    };
+  }
+  if (CANVAS_COLORS[key]) {
+    return { ...CANVAS_COLORS[key], isThemed: true };
+  }
+  if (key.startsWith('#')) {
+    return {
+      label: 'Custom',
+      border: key,
+      bg: `${key}12`,
+      text: key,
+      isThemed: true,
+    };
+  }
+  return {
+    label: 'Default',
+    border: fallbackBorder,
+    bg: 'rgba(255, 255, 255, 0.025)',
+    text: '#999999',
+    isThemed: false,
+  };
 }
 
-interface CanvasConnection {
-  id: string;
-  fromCard: string;
-  toCard: string;
-  fromSide: 'top' | 'right' | 'bottom' | 'left';
-  toSide: 'top' | 'right' | 'bottom' | 'left';
-  color?: string;
+// Storage key helper
+function getCanvasStorageKey(vaultId: string | null) {
+  return `flint-canvas-v2-${vaultId || 'default'}`;
 }
 
-interface CanvasPersistedState {
+interface CanvasSnapshot {
+  cards: CanvasCard[];
   connections: CanvasConnection[];
 }
 
-function loadCanvasState(vaultId: string | null): CanvasPersistedState {
+function loadCanvasState(vaultId: string | null): CanvasSnapshot {
   try {
-    const raw = localStorage.getItem(getCanvasKey(vaultId));
-    return raw ? JSON.parse(raw) : { connections: [] };
+    const raw = localStorage.getItem(getCanvasStorageKey(vaultId));
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed.cards)) {
+        return {
+          cards: parsed.cards,
+          connections: Array.isArray(parsed.connections) ? parsed.connections : [],
+        };
+      }
+    }
   } catch {
-    return { connections: [] };
+    // fallback
   }
+  return { cards: [], connections: [] };
 }
 
-function saveCanvasState(vaultId: string | null, data: CanvasPersistedState) {
+function saveCanvasState(vaultId: string | null, data: CanvasSnapshot) {
   try {
-    localStorage.setItem(getCanvasKey(vaultId), JSON.stringify(data));
+    localStorage.setItem(getCanvasStorageKey(vaultId), JSON.stringify(data));
   } catch {
     // ignore
   }
 }
 
-// Card color palette
+// ============================================================================
+// GEOMETRY & SMART CURVES
+// ============================================================================
 
-const CARD_COLORS = [
-  { label: 'Default', border: '#2e2e2e', glow: '' },
-  { label: 'Red',     border: '#e5555a', glow: 'rgba(229,85,90,0.2)' },
-  { label: 'Orange',  border: '#e68a00', glow: 'rgba(230,138,0,0.2)' },
-  { label: 'Yellow',  border: '#c9b400', glow: 'rgba(201,180,0,0.2)' },
-  { label: 'Green',   border: '#43a047', glow: 'rgba(67,160,71,0.2)' },
-  { label: 'Cyan',    border: '#00acc1', glow: 'rgba(0,172,193,0.2)' },
-  { label: 'Purple',  border: '#7f6df2', glow: 'rgba(127,109,242,0.2)' },
-  { label: 'Pink',    border: '#e040a0', glow: 'rgba(224,64,160,0.2)' },
-];
-
-// Connection colors
-
-const CONN_COLORS = [
-  '#56728c', // 1. Slate steel blue (default!)
-  '#7f6df2', // 2. Purple
-  '#e5555a', // 3. Red
-  '#43a047', // 4. Green
-  '#00acc1', // 5. Cyan
-  '#e68a00', // 6. Orange
-  '#c9b400', // 7. Yellow
-  '#e040a0', // 8. Pink
-  '#dcddde', // 9. Slate Gray
-];
-
-// Helpers
-
-type Side = 'top' | 'right' | 'bottom' | 'left';
-
-function getSidePt(card: CanvasCard, side: Side) {
+function getSidePoint(card: CanvasCard, side: CanvasSide) {
   switch (side) {
-    case 'top':    return { x: card.x + card.w / 2,  y: card.y };
-    case 'bottom': return { x: card.x + card.w / 2,  y: card.y + card.h };
-    case 'left':   return { x: card.x,               y: card.y + card.h / 2 };
-    case 'right':  return { x: card.x + card.w,      y: card.y + card.h / 2 };
+    case 'top':    return { x: card.x + card.w / 2, y: card.y };
+    case 'bottom': return { x: card.x + card.w / 2, y: card.y + card.h };
+    case 'left':   return { x: card.x, y: card.y + card.h / 2 };
+    case 'right':  return { x: card.x + card.w, y: card.y + card.h / 2 };
   }
 }
 
-function getBestSides(from: CanvasCard, to: CanvasCard) {
-  const sides: Side[] = ['top', 'right', 'bottom', 'left'];
+function offsetFromSide(pt: { x: number; y: number }, side: CanvasSide, dist = 5) {
+  switch (side) {
+    case 'top':    return { x: pt.x, y: pt.y - dist };
+    case 'bottom': return { x: pt.x, y: pt.y + dist };
+    case 'left':   return { x: pt.x - dist, y: pt.y };
+    case 'right':  return { x: pt.x + dist, y: pt.y };
+  }
+}
+
+function getArrowRotation(side: CanvasSide): number {
+  switch (side) {
+    case 'top':    return 180;
+    case 'bottom': return 0;
+    case 'left':   return 90;
+    case 'right':  return -90;
+  }
+}
+
+function getClosestSide(card: CanvasCard, targetPt: { x: number; y: number }): CanvasSide {
+  const sides: CanvasSide[] = ['top', 'right', 'bottom', 'left'];
   let bestDist = Infinity;
-  let bestFrom: Side = 'right';
-  let bestTo: Side = 'left';
-  for (const sf of sides) {
-    const pf = getSidePt(from, sf);
-    for (const st of sides) {
-      const pt = getSidePt(to, st);
-      const d = Math.hypot(pf.x - pt.x, pf.y - pt.y);
-      if (d < bestDist) {
-        bestDist = d;
-        bestFrom = sf;
-        bestTo = st;
-      }
+  let bestSide: CanvasSide = 'left';
+  for (const s of sides) {
+    const pt = getSidePoint(card, s);
+    const d = Math.hypot(pt.x - targetPt.x, pt.y - targetPt.y);
+    if (d < bestDist) {
+      bestDist = d;
+      bestSide = s;
     }
   }
-  return { fromSide: bestFrom, toSide: bestTo };
+  return bestSide;
 }
 
-function getControlPt(pt: { x: number; y: number }, side: Side, offset: number) {
+function getControlPoint(pt: { x: number; y: number }, side: CanvasSide, offset: number) {
   switch (side) {
-    case 'top': return { x: pt.x, y: pt.y - offset };
+    case 'top':    return { x: pt.x, y: pt.y - offset };
     case 'bottom': return { x: pt.x, y: pt.y + offset };
-    case 'left': return { x: pt.x - offset, y: pt.y };
-    case 'right': return { x: pt.x + offset, y: pt.y };
+    case 'left':   return { x: pt.x - offset, y: pt.y };
+    case 'right':  return { x: pt.x + offset, y: pt.y };
   }
 }
 
-// Physics-enhanced dynamic curved bezier calculation to prevent overlapping loops
-function smartBezier(
-  p1: { x: number; y: number }, s1: Side,
-  p2: { x: number; y: number }, s2: Side | null
+function createBezierCurve(
+  p1: { x: number; y: number }, s1: CanvasSide,
+  p2: { x: number; y: number }, s2: CanvasSide | null
 ) {
+  const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+
   if (!s2) {
-    // Free drag mode
-    const dx = p2.x - p1.x;
-    const dy = p2.y - p1.y;
-    const dist = Math.hypot(dx, dy);
-    const offset = Math.min(dist * 0.4, 75);
-    const c1 = getControlPt(p1, s1, offset);
+    const offset = Math.min(Math.max(dist / 2, 50), 110);
+    const c1 = getControlPoint(p1, s1, offset);
     return `M ${p1.x} ${p1.y} C ${c1.x} ${c1.y}, ${p2.x} ${p2.y}, ${p2.x} ${p2.y}`;
   }
 
-  // Active connected line mode (Enhanced Organic Bends)
-  const dx = p2.x - p1.x;
-  const dy = p2.y - p1.y;
-  const dist = Math.hypot(dx, dy);
-  
-  let offset1 = Math.min(dist * 0.35, 120);
-  let offset2 = Math.min(dist * 0.35, 120);
-
-  // If cards are very close, decrease stiffness to prevent overlapping loops
-  if (dist < 120) {
-    offset1 = dist * 0.22;
-    offset2 = dist * 0.22;
-  }
-
-  const c1 = getControlPt(p1, s1, offset1);
-  const c2 = getControlPt(p2, s2, offset2);
+  const offset = Math.min(Math.max(dist / 2, 70), 150);
+  const c1 = getControlPoint(p1, s1, offset);
+  const c2 = getControlPoint(p2, s2, offset);
 
   return `M ${p1.x} ${p1.y} C ${c1.x} ${c1.y}, ${c2.x} ${c2.y}, ${p2.x} ${p2.y}`;
 }
 
-function isPointInsideCard(mx: number, my: number, card: CanvasCard, padding: number = 0): boolean {
-  return mx >= card.x - padding && mx <= card.x + card.w + padding &&
-         my >= card.y - padding && my <= card.y + card.h + padding;
+function getBezierMidpoint(
+  p1: { x: number; y: number }, s1: CanvasSide,
+  p2: { x: number; y: number }, s2: CanvasSide
+) {
+  const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+  const offset = Math.min(Math.max(dist / 2, 70), 150);
+  const c1 = getControlPoint(p1, s1, offset);
+  const c2 = getControlPoint(p2, s2, offset);
+
+  const t = 0.5;
+  const mt = 0.5;
+  const x = mt*mt*mt * p1.x + 3*mt*mt*t * c1.x + 3*mt*t*t * c2.x + t*t*t * p2.x;
+  const y = mt*mt*mt * p1.y + 3*mt*mt*t * c1.y + 3*mt*t*t * c2.y + t*t*t * p2.y;
+  return { x, y };
 }
 
-function findNearestAnchor(
-  mx: number, my: number,
-  cards: CanvasCard[], excludeId: string,
-  snapRadius: number
-): { cardId: string; side: Side; pt: { x: number; y: number } } | null {
-  const sides: Side[] = ['top', 'right', 'bottom', 'left'];
-  let best: { cardId: string; side: Side; pt: { x: number; y: number } } | null = null;
-  let bestDist = Infinity;
-
-  for (const card of cards) {
-    if (card.id === excludeId || card.id.startsWith('frame')) continue;
-
-    // Full-card-body snap: if mouse is inside or near the card, snap to nearest border anchor
-    const isInsideOrNear = isPointInsideCard(mx, my, card, snapRadius);
-    if (!isInsideOrNear) {
-      // Also check traditional radius-based proximity to side midpoints
-      for (const side of sides) {
-        const pt = getSidePt(card, side);
-        const d = Math.hypot(mx - pt.x, my - pt.y);
-        if (d < snapRadius && d < bestDist) {
-          bestDist = d;
-          best = { cardId: card.id, side, pt };
-        }
-      }
-      continue;
-    }
-
-    // Mouse is inside/near the card — find the nearest anchor side
-    for (const side of sides) {
-      const pt = getSidePt(card, side);
-      const d = Math.hypot(mx - pt.x, my - pt.y);
-      if (d < bestDist) {
-        bestDist = d;
-        best = { cardId: card.id, side, pt };
-      }
-    }
-  }
-  return best;
-}
-
-interface HistoryState {
-  cards: CanvasCard[];
-  connections: CanvasConnection[];
-  cardColors: Record<string, number>;
-}
-
-interface LineContextMenu {
-  connId: string;
-  x: number;
-  y: number;
-}
-
-interface CardContextMenu {
-  cardId: string;
-  x: number;
-  y: number;
-}
-
-// Sub-component for drag and drop image cards
-
-interface ImageCardBodyProps {
-  card: CanvasCard;
-  zoom: number;
-  updateCard: (id: string, updates: Partial<CanvasCard>) => void;
-  pushHistorySnapshot: () => void;
-}
-
-function ImageCardBody({ card, zoom, updateCard, pushHistorySnapshot }: ImageCardBodyProps) {
-  const { t } = useTranslation();
-  const [isDragHover, setIsDragHover] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-
-  const handleFile = (file: File | undefined) => {
-    if (file && file.type.startsWith('image/')) {
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        if (e.target?.result) {
-          pushHistorySnapshot();
-          updateCard(card.id, { content: e.target.result as string });
-        }
-      };
-      reader.readAsDataURL(file);
-    }
-  };
-
-  if (card.content) {
-    return (
-      <div 
-        style={{ 
-          position: 'relative', 
-          width: '100%', 
-          height: '100%', 
-          display: 'flex', 
-          alignItems: 'center', 
-          justifyContent: 'center',
-          background: '#09090b',
-          overflow: 'hidden',
-          borderRadius: '0 0 6px 6px',
-        }}
-      >
-        <img
-          src={card.content}
-          alt={t('canvas.pngAlt')}
-          style={{
-            maxWidth: '100%',
-            maxHeight: '100%',
-            objectFit: 'contain',
-            pointerEvents: 'none',
-          }}
-        />
-        {/* Hover overlay to change the loaded image */}
-        <div 
-          className="image-overlay-layer"
-          style={{
-            position: 'absolute',
-            inset: 0,
-            background: 'rgba(0,0,0,0.5)',
-            opacity: 0,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            cursor: 'pointer',
-            transition: 'opacity 0.15s ease',
-          }}
-          onClick={() => fileInputRef.current?.click()}
-        >
-          <span style={{ color: '#fff', fontSize: 11 / zoom, fontWeight: 500, background: 'rgba(0,0,0,0.6)', padding: '4px 10px', borderRadius: 4 }}>
-            {t('canvas.changeImage')}
-          </span>
-        </div>
-        <input
-          type="file"
-          accept="image/*"
-          ref={fileInputRef}
-          style={{ display: 'none' }}
-          onChange={(e) => handleFile(e.target.files?.[0])}
-        />
-        <style>{`
-          .image-overlay-layer { opacity: 0; }
-          div:hover > .image-overlay-layer { opacity: 1 !important; }
-        `}</style>
-      </div>
-    );
-  }
-
-  return (
-    <div
-      onClick={() => fileInputRef.current?.click()}
-      onDragOver={(e) => { e.preventDefault(); setIsDragHover(true); }}
-      onDragLeave={() => setIsDragHover(false)}
-      onDrop={(e) => { e.preventDefault(); setIsDragHover(false); handleFile(e.dataTransfer.files?.[0]); }}
-      style={{
-        flex: 1,
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'center',
-        border: `2px dashed ${isDragHover ? '#7f6df2' : '#2e2e31'}`,
-        background: isDragHover ? 'rgba(127,109,242,0.06)' : 'rgba(0,0,0,0.15)',
-        borderRadius: 6,
-        margin: 6,
-        padding: 16,
-        cursor: 'pointer',
-        textAlign: 'center',
-        transition: 'all 0.15s ease',
-      }}
-    >
-      <svg 
-        width={22 / zoom} 
-        height={22 / zoom} 
-        viewBox="0 0 24 24" 
-        fill="none" 
-        stroke={isDragHover ? '#7f6df2' : '#555558'} 
-        strokeWidth="1.5" 
-        strokeLinecap="round" 
-        strokeLinejoin="round"
-        style={{ marginBottom: 6, transition: 'stroke 0.15s' }}
-      >
-        <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
-        <circle cx="8.5" cy="8.5" r="1.5" />
-        <polyline points="21 15 16 10 5 21" />
-      </svg>
-      <span style={{ fontSize: 11 / zoom, color: isDragHover ? '#7f6df2' : '#b3b3b3', fontWeight: 500, display: 'block', marginBottom: 2 }}>
-        {t('canvas.dragDropImage')}
-      </span>
-      <span style={{ fontSize: 9.5 / zoom, color: '#666668' }}>
-        {t('canvas.orClickToBrowse')}
-      </span>
-      <input
-        type="file"
-        accept="image/*"
-        ref={fileInputRef}
-        style={{ display: 'none' }}
-        onChange={(e) => handleFile(e.target.files?.[0])}
-      />
-    </div>
-  );
-}
-
-// Main component
+// ============================================================================
+// MAIN COMPONENT
+// ============================================================================
 
 export function CanvasView() {
-  const { t } = useTranslation();
   const { state, dispatch } = useStore();
-  const [query, setQuery] = useState('');
-  const [zoom, setZoom] = useState(1);
-  const [pan, setPan] = useState({ x: 0, y: 0 });
-  
-  const dragRef = useRef<{ 
-    id: string; 
-    offsetX: number; 
-    offsetY: number; 
-    enclosedCardIds?: string[]; 
-  } | null>(null);
-  
-  const resizeRef = useRef<{ id: string; startX: number; startY: number; startW: number; startH: number } | null>(null);
-  const canvasDragRef = useRef<{ x: number; y: number } | null>(null);
-  const containerRef = useRef<HTMLDivElement>(null);
-  const connDragRef = useRef<{
-    fromCard: string;
-    fromSide: Side;
-    mx: number;
-    my: number;
-    toSide: Side | null;
-  } | null>(null);
-  
-  const [connDrag, setConnDrag] = useState<{
-    fromCard: string;
-    fromSide: Side;
-    mx: number;
-    my: number;
-    toSide: Side | null;
-  } | null>(null);
-  
-  const [hoveredCard, setHoveredCard] = useState<string | null>(null);
-  const [snapTarget, setSnapTarget] = useState<{ cardId: string; side: Side } | null>(null);
-  const [selectedConnColor, setSelectedConnColor] = useState<string>(CONN_COLORS[0]); // Soft steel blue default
-  const [hoveredConn, setHoveredConn] = useState<string | null>(null);
-  const [selectedCard, setSelectedCard] = useState<string | null>(null);
-  const [colorPickerOpen, setColorPickerOpen] = useState<string | null>(null);
-  
-  // Custom right click context menus state
-  const [lineContextMenu, setLineContextMenu] = useState<LineContextMenu | null>(null);
-  const [cardContextMenu, setCardContextMenu] = useState<CardContextMenu | null>(null);
-  
-  // Dynamic Option Toggles
-  const [showArrows, setShowArrows] = useState(true);
-  
-  // Note adding dropdown
-  const [notePickerOpen, setNotePickerOpen] = useState(false);
-  const [noteSearch, setNoteSearch] = useState('');
+  const notes = state.notes;
 
-  const activeVaultId = state.activeVaultId;
-  const [connections, setConnections] = useState<CanvasConnection[]>(
-    () => loadCanvasState(activeVaultId).connections
+  const containerRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Canvas Core Data State
+  const [cards, setCards] = useState<CanvasCard[]>([]);
+  const [connections, setConnections] = useState<CanvasConnection[]>([]);
+  const cardsRef = useRef<CanvasCard[]>(cards);
+  cardsRef.current = cards;
+  const connectionsRef = useRef<CanvasConnection[]>(connections);
+  connectionsRef.current = connections;
+
+  // Undo / Redo History
+  const [history, setHistory] = useState<CanvasSnapshot[]>([]);
+  const [redoStack, setRedoStack] = useState<CanvasSnapshot[]>([]);
+
+  // Canvas Quick Settings
+  const [snapToGrid, setSnapToGrid] = useState(true);
+  const [snapToObjects, setSnapToObjects] = useState(true);
+  const [isReadOnly, setIsReadOnly] = useState(false);
+  const [showSettingsMenu, setShowSettingsMenu] = useState(false);
+  const [showColorPicker, setShowColorPicker] = useState(false);
+
+  // Selection, Hover & Editing
+  const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
+  const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
+  const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null);
+  const [editingCardId, setEditingCardId] = useState<string | null>(null);
+  const [hoveredCardId, setHoveredCardId] = useState<string | null>(null);
+
+  // Modals & Search
+  const [showNotePicker, setShowNotePicker] = useState(false);
+  const [noteSearch, setNoteSearch] = useState('');
+  const [showLinkModal, setShowLinkModal] = useState(false);
+  const [linkInput, setLinkInput] = useState('');
+
+  // Right Click Context Menu
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; worldX: number; worldY: number } | null>(null);
+
+  // Viewport Pan & Zoom
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [zoom, setZoom] = useState(1);
+  const isPanningRef = useRef(false);
+  const panStartRef = useRef({ mouseX: 0, mouseY: 0, initialPanX: 0, initialPanY: 0 });
+
+  // Spacebar Hand Tool
+  const [isSpacePressed, setIsSpacePressed] = useState(false);
+  const spacePressedRef = useRef(false);
+
+  // Dragging & Resizing Refs
+  const isDraggingCardRef = useRef(false);
+  const dragInfoRef = useRef<{
+    cardId: string;
+    startX: number;
+    startY: number;
+    cardsMap: Record<string, { x: number; y: number }>;
+    beforeSnapshot: CanvasSnapshot;
+  } | null>(null);
+
+  const isResizingRef = useRef(false);
+  const resizeInfoRef = useRef<{
+    cardId: string;
+    handle: string;
+    startX: number;
+    startY: number;
+    initial: { x: number; y: number; w: number; h: number };
+    beforeSnapshot: CanvasSnapshot;
+  } | null>(null);
+
+  // Connection Dragging
+  const [activeConnection, setActiveConnection] = useState<{
+    cardId: string;
+    side: CanvasSide;
+    currentPt: { x: number; y: number };
+  } | null>(null);
+  const [connectionSnapTargetId, setConnectionSnapTargetId] = useState<string | null>(null);
+
+  // Save to persistence
+  const persistCanvas = useCallback(
+    (newCards: CanvasCard[], newConns: CanvasConnection[], pushHistoryFrom?: CanvasSnapshot) => {
+      if (pushHistoryFrom) {
+        setHistory((h) => [...h.slice(-39), pushHistoryFrom]);
+        setRedoStack([]);
+      }
+      saveCanvasState(state.activeVaultId, { cards: newCards, connections: newConns });
+      dispatch({ type: 'UPDATE_CANVAS_DATA', payload: { cards: newCards, connections: newConns } });
+    },
+    [state.activeVaultId, dispatch]
   );
 
-  useEffect(() => {
-    saveCanvasState(activeVaultId, { connections });
-  }, [connections, activeVaultId]);
-
-  const workspace = activeVaultId ? state.vaultData[activeVaultId] : null;
-  const cards = workspace?.canvasCards || [];
-
-  const [cardColors, setCardColors] = useState<Record<string, number>>(() => {
-    try {
-      const raw = localStorage.getItem(`flint-canvas-colors-${activeVaultId || 'default'}`);
-      return raw ? JSON.parse(raw) : {};
-    } catch { return {}; }
-  });
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(
-        `flint-canvas-colors-${activeVaultId || 'default'}`,
-        JSON.stringify(cardColors)
-      );
-    } catch {}
-  }, [cardColors, activeVaultId]);
-
-  // Close context menus on any outside click
-  useEffect(() => {
-    const closeMenus = () => {
-      setLineContextMenu(null);
-      setCardContextMenu(null);
-    };
-    window.addEventListener('click', closeMenus);
-    window.addEventListener('contextmenu', closeMenus);
-    return () => {
-      window.removeEventListener('click', closeMenus);
-      window.removeEventListener('contextmenu', closeMenus);
-    };
-  }, []);
-
-  // Undo and redo history
-
-  const [undoStack, setUndoStack] = useState<HistoryState[]>([]);
-  const [redoStack, setRedoStack] = useState<HistoryState[]>([]);
-
-  const pushHistorySnapshot = useCallback(() => {
-    setUndoStack(prev => {
-      const next = [...prev, { cards, connections, cardColors }];
-      // Keep safety limit of 50 states
-      if (next.length > 50) return next.slice(1);
-      return next;
-    });
-    setRedoStack([]); // Reset redo stack on new action
-  }, [cards, connections, cardColors]);
-
-  const updateCards = useCallback((newCards: CanvasCard[]) => {
-    dispatch({ type: 'UPDATE_CANVAS_CARDS', payload: newCards });
-  }, [dispatch]);
+  const currentSnapshot = useCallback(
+    (): CanvasSnapshot => ({
+      cards: cardsRef.current.map((c) => ({ ...c })),
+      connections: connectionsRef.current.map((c) => ({ ...c })),
+    }),
+    []
+  );
 
   const handleUndo = useCallback(() => {
-    if (undoStack.length === 0) return;
-    const prev = undoStack[undoStack.length - 1];
-    
-    setRedoStack(r => [...r, { cards, connections, cardColors }]);
-    setUndoStack(u => u.slice(0, -1));
-    
-    updateCards(prev.cards);
+    if (history.length === 0) return;
+    const prev = history[history.length - 1];
+    const curr = currentSnapshot();
+    setHistory((h) => h.slice(0, -1));
+    setRedoStack((r) => [...r, curr]);
+    setCards(prev.cards);
     setConnections(prev.connections);
-    setCardColors(prev.cardColors);
-  }, [undoStack, cards, connections, cardColors, updateCards]);
+    persistCanvas(prev.cards, prev.connections);
+  }, [history, currentSnapshot, persistCanvas]);
 
   const handleRedo = useCallback(() => {
     if (redoStack.length === 0) return;
     const next = redoStack[redoStack.length - 1];
-    
-    setUndoStack(u => [...u, { cards, connections, cardColors }]);
-    setRedoStack(r => r.slice(0, -1));
-    
-    updateCards(next.cards);
+    const curr = currentSnapshot();
+    setRedoStack((r) => r.slice(0, -1));
+    setHistory((h) => [...h, curr]);
+    setCards(next.cards);
     setConnections(next.connections);
-    setCardColors(next.cardColors);
-  }, [redoStack, cards, connections, cardColors, updateCards]);
+    persistCanvas(next.cards, next.connections);
+  }, [redoStack, currentSnapshot, persistCanvas]);
 
-  // Use refs so that global keyboard listener has always-fresh closures without rebuilding listeners
-  const undoRef = useRef(handleUndo);
-  const redoRef = useRef(handleRedo);
-  const deleteCardRef = useRef<(id: string) => void>(() => {});
-  const selectedCardRef = useRef<string | null>(null);
-
+  // Load Canvas state on mount or vault switch (empty by default)
   useEffect(() => {
-    undoRef.current = handleUndo;
-    redoRef.current = handleRedo;
-    selectedCardRef.current = selectedCard;
-  });
+    const saved = loadCanvasState(state.activeVaultId);
+    setCards(saved.cards);
+    setConnections(saved.connections);
+  }, [state.activeVaultId]);
 
-  const filteredCards = useMemo(() => {
-    if (!query.trim()) return cards;
-    const q = query.toLowerCase();
-    return cards.filter(card => {
-      if (card.type === 'note' && card.noteId) {
-        const note = state.notes.find(n => n.id === card.noteId);
-        return note && (
-          note.title.toLowerCase().includes(q) ||
-          note.content.toLowerCase().includes(q)
-        );
-      }
-      return card.content?.toLowerCase().includes(q);
-    });
-  }, [cards, query, state.notes]);
+  // Convert Screen Coordinates to Canvas World Coordinates
+  const clientToWorld = useCallback(
+    (clientX: number, clientY: number) => {
+      const rect = containerRef.current?.getBoundingClientRect();
+      if (!rect) return { x: 0, y: 0 };
+      return {
+        x: (clientX - rect.left - pan.x) / zoom,
+        y: (clientY - rect.top - pan.y) / zoom,
+      };
+    },
+    [pan, zoom]
+  );
 
-  const wikilinkEdges = useMemo(() => {
-    // Build a map from noteId -> cardId for cards on the canvas
-    const noteIdToCardId = new Map<string, string>();
-    filteredCards.forEach(c => {
-      if (c.type === 'note' && c.noteId) noteIdToCardId.set(c.noteId, c.id);
-    });
-    const noteTitleIdMap = new Map(state.notes.map(note => [note.title.toLowerCase(), note.id] as [string, string]));
-    const pairs = new Set<string>();
-    const list: Array<{ from: string; to: string }> = [];
-    filteredCards.forEach(card => {
-      if (card.type !== 'note' || !card.noteId) return;
-      const note = state.notes.find(n => n.id === card.noteId);
-      if (!note) return;
-      const matches = note.content.matchAll(/\[\[([^\]|]+?)(?:\|[^\]]+)?\]\]/g);
-      for (const match of matches) {
-        const targetNoteId = noteTitleIdMap.get(match[1].toLowerCase());
-        if (!targetNoteId || targetNoteId === note.id) continue;
-        // Map note IDs to canvas card IDs
-        const fromCardId = noteIdToCardId.get(note.id);
-        const toCardId = noteIdToCardId.get(targetNoteId);
-        if (!fromCardId || !toCardId) continue;
-        const key = [fromCardId, toCardId].sort().join('::');
-        if (pairs.has(key)) continue;
-        pairs.add(key);
-        list.push({ from: fromCardId, to: toCardId });
-      }
-    });
-    return list;
-  }, [filteredCards, state.notes]);
-
-  const updateCard = (id: string, updates: Partial<CanvasCard>) => {
-    updateCards(cards.map(c => c.id === id ? { ...c, ...updates } : c));
-  };
-
-  const addTextCard = () => {
-    pushHistorySnapshot();
-    const newCard: CanvasCard = {
-      id: `text-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-      type: 'text',
-      content: '',
-      x: Math.round(((window.innerWidth / 2 - pan.x) / zoom) / 20) * 20,
-      y: Math.round(((window.innerHeight / 2 - pan.y) / zoom) / 20) * 20,
-      w: 260,
-      h: 180,
-    };
-    updateCards([...cards, newCard]);
-    setSelectedCard(newCard.id);
-  };
-
-  const addNoteCard = (noteId: string) => {
-    pushHistorySnapshot();
-    const newCard: CanvasCard = {
-      id: `note-card-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-      type: 'note',
-      noteId,
-      x: Math.round(((window.innerWidth / 2 - pan.x) / zoom) / 20) * 20,
-      y: Math.round(((window.innerHeight / 2 - pan.y) / zoom) / 20) * 20,
-      w: 280,
-      h: 220,
-    };
-    updateCards([...cards, newCard]);
-    setSelectedCard(newCard.id);
-    setNotePickerOpen(false);
-  };
-
-  const addImageCard = () => {
-    pushHistorySnapshot();
-    const newCard: CanvasCard = {
-      id: `image-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-      type: 'text', // Safe fallback typing
-      content: '', // Holds Base64 Image string
-      x: Math.round(((window.innerWidth / 2 - pan.x) / zoom) / 20) * 20,
-      y: Math.round(((window.innerHeight / 2 - pan.y) / zoom) / 20) * 20,
-      w: 280,
-      h: 220,
-    };
-    updateCards([...cards, newCard]);
-    setSelectedCard(newCard.id);
-  };
-
-  const deleteCard = useCallback((id: string) => {
-    pushHistorySnapshot();
-    updateCards(cards.filter(c => c.id !== id));
-    setConnections(prev => prev.filter(c => c.fromCard !== id && c.toCard !== id));
-    setCardColors(prev => { const n = { ...prev }; delete n[id]; return n; });
-    if (colorPickerOpen === id) setColorPickerOpen(null);
-    if (selectedCardRef.current === id) setSelectedCard(null);
-  }, [cards, colorPickerOpen, pushHistorySnapshot, updateCards]);
-
-  useEffect(() => {
-    deleteCardRef.current = deleteCard;
-  }, [deleteCard]);
-
-  const deleteConnection = useCallback((id: string) => {
-    pushHistorySnapshot();
-    setConnections(prev => prev.filter(c => c.id !== id));
-    if (hoveredConn === id) setHoveredConn(null);
-  }, [hoveredConn, pushHistorySnapshot]);
-
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      // ESC cancels current operations
-      if (e.key === 'Escape') {
-        if (connDragRef.current) {
-          connDragRef.current = null;
-          setConnDrag(null);
-          setSnapTarget(null);
-        }
-        setSelectedCard(null);
-        setColorPickerOpen(null);
-        setNotePickerOpen(false);
-        setLineContextMenu(null);
-        setCardContextMenu(null);
-      }
-      
-      // Delete card with Backspace or Delete
-      if ((e.key === 'Delete' || e.key === 'Backspace') && selectedCardRef.current) {
-        const tag = (e.target as HTMLElement).tagName;
-        if (tag === 'INPUT' || tag === 'TEXTAREA') return;
-        deleteCardRef.current(selectedCardRef.current);
-      }
-
-      // Undo with Ctrl+Z / Cmd+Z
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
-        const tag = (e.target as HTMLElement).tagName;
-        if (tag === 'INPUT' || tag === 'TEXTAREA') return;
-        e.preventDefault();
-        if (e.shiftKey) {
-          redoRef.current();
-        } else {
-          undoRef.current();
-        }
-      }
-
-      // Redo with Ctrl+Y / Cmd+Y
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
-        const tag = (e.target as HTMLElement).tagName;
-        if (tag === 'INPUT' || tag === 'TEXTAREA') return;
-        e.preventDefault();
-        redoRef.current();
-      }
-    };
-    
-    const handleContextMenu = (e: MouseEvent) => {
-      if (connDragRef.current) {
-        e.preventDefault();
-        connDragRef.current = null;
-        setConnDrag(null);
-        setSnapTarget(null);
-      }
-    };
-    
-    window.addEventListener('keydown', handleKeyDown);
-    window.addEventListener('contextmenu', handleContextMenu);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-      window.removeEventListener('contextmenu', handleContextMenu);
-    };
-  }, []);
-
-  const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (dragRef.current) {
-      // Dragging card or Frame (Smooth movement!)
-      const targetId = dragRef.current.id;
-      const isFrame = targetId.startsWith('frame');
-      
-      const rawX = (e.clientX - pan.x - dragRef.current.offsetX) / zoom;
-      const rawY = (e.clientY - pan.y - dragRef.current.offsetY) / zoom;
-      
-      const nextX = Math.round(rawX / 20) * 20;
-      const nextY = Math.round(rawY / 20) * 20;
-      
-      const frameCard = cards.find(c => c.id === targetId);
-      if (frameCard) {
-        const deltaX = nextX - frameCard.x;
-        const deltaY = nextY - frameCard.y;
-        
-        if (isFrame && dragRef.current.enclosedCardIds && dragRef.current.enclosedCardIds.length > 0) {
-          // If moving a Frame, translate all enclosed note/text/image cards accordingly!
-          const enclosedSet = new Set(dragRef.current.enclosedCardIds);
-          const updated = cards.map(c => {
-            if (c.id === targetId) {
-              return { ...c, x: nextX, y: nextY };
-            }
-            if (enclosedSet.has(c.id)) {
-              return { ...c, x: c.x + deltaX, y: c.y + deltaY };
-            }
-            return c;
-          });
-          updateCards(updated);
-        } else {
-          // Normal drag
-          updateCard(targetId, { x: nextX, y: nextY });
-        }
-      }
-    } else if (resizeRef.current) {
-      // Resizing card
-      const dx = (e.clientX - resizeRef.current.startX) / zoom;
-      const dy = (e.clientY - resizeRef.current.startY) / zoom;
-      const newW = Math.round((resizeRef.current.startW + dx) / 20) * 20;
-      const newH = Math.round((resizeRef.current.startH + dy) / 20) * 20;
-      updateCard(resizeRef.current.id, {
-        w: Math.max(160, newW),
-        h: Math.max(80, newH)
-      });
-    } else if (canvasDragRef.current) {
-      // Panning Canvas (Left click empty background dragging - Ultra smooth!)
-      setPan({
-        x: e.clientX - canvasDragRef.current.x,
-        y: e.clientY - canvasDragRef.current.y,
-      });
-    } else if (connDragRef.current) {
-      // Dragging connection line — generous snap radius for full-card detection
-      const rect = containerRef.current!.getBoundingClientRect();
-      const mx = (e.clientX - rect.left - pan.x) / zoom;
-      const my = (e.clientY - rect.top - pan.y) / zoom;
-      
-      const anchor = findNearestAnchor(mx, my, filteredCards, connDragRef.current.fromCard, 40 / zoom);
-      if (anchor) {
-        connDragRef.current = { ...connDragRef.current, mx: anchor.pt.x, my: anchor.pt.y, toSide: anchor.side };
-        setSnapTarget({ cardId: anchor.cardId, side: anchor.side });
-      } else {
-        connDragRef.current = { ...connDragRef.current, mx, my, toSide: null };
-        setSnapTarget(null);
-      }
-      setConnDrag({ ...connDragRef.current });
-    }
-  };
-
-  const handleMouseUp = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (connDragRef.current) {
-      const rect = containerRef.current!.getBoundingClientRect();
-      const mx = (e.clientX - rect.left - pan.x) / zoom;
-      const my = (e.clientY - rect.top - pan.y) / zoom;
-      const anchor = findNearestAnchor(mx, my, filteredCards, connDragRef.current.fromCard, 40 / zoom);
-      if (anchor && anchor.cardId !== connDragRef.current.fromCard) {
-        pushHistorySnapshot(); // Snapshot connections before adding
-        const newConn: CanvasConnection = {
-          id: `conn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          fromCard: connDragRef.current.fromCard,
-          toCard: anchor.cardId,
-          fromSide: connDragRef.current.fromSide,
-          toSide: anchor.side,
-          color: selectedConnColor,
-        };
-        setConnections(prev => [...prev, newConn]);
-      }
-      setSnapTarget(null);
-    }
-    dragRef.current = null;
-    resizeRef.current = null;
-    canvasDragRef.current = null;
-    connDragRef.current = null;
-    setConnDrag(null);
-    if (containerRef.current) containerRef.current.style.cursor = 'default';
-  };
-
-  const handleCanvasMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (e.target !== e.currentTarget) return;
-    setColorPickerOpen(null);
-    setSelectedCard(null);
-    setNotePickerOpen(false);
-    
-    // Left click, middle click, or right click on background now pans the canvas seamlessly!
-    canvasDragRef.current = { x: e.clientX - pan.x, y: e.clientY - pan.y };
-    if (containerRef.current) containerRef.current.style.cursor = 'grabbing';
-  };
-
-  const handleWheel = (e: React.WheelEvent) => {
-    e.preventDefault();
-    if (e.ctrlKey || e.metaKey) {
-      const rect = containerRef.current!.getBoundingClientRect();
-      const mx = e.clientX - rect.left;
-      const my = e.clientY - rect.top;
-      const delta = e.deltaY > 0 ? 0.92 : 1.08;
-      const newZoom = Math.max(0.15, Math.min(4, zoom * delta));
-      setPan(p => ({
-        x: mx - (mx - p.x) * (newZoom / zoom),
-        y: my - (my - p.y) * (newZoom / zoom),
-      }));
-      setZoom(newZoom);
-    } else {
-      setPan(p => ({ x: p.x - e.deltaX, y: p.y - e.deltaY }));
-    }
-  };
-
-  const resetLayout = () => {
-    if (confirm(t('canvas.resetConfirm'))) {
-      pushHistorySnapshot();
-      updateCards([]);
-      setConnections([]);
-      setCardColors({});
-      setPan({ x: 0, y: 0 });
-      setZoom(1);
-    }
-  };
-
-  // Zoom helpers
-  const zoomIn = () => setZoom(z => Math.min(4, z * 1.15));
-  const zoomOut = () => setZoom(z => Math.max(0.15, z / 1.15));
-  const resetZoom = () => {
+  // Zoom Controls
+  const zoomIn = () => setZoom((z) => Math.min(Number((z * 1.2).toFixed(2)), 3));
+  const zoomOut = () => setZoom((z) => Math.max(Number((z / 1.2).toFixed(2)), 0.15));
+  const resetView = () => {
     setZoom(1);
     setPan({ x: 0, y: 0 });
   };
 
-  const findCard = (id: string) => filteredCards.find(c => c.id === id);
-
-  const accentColor = '#7f6df2'; // Purple accent
-  const canvasBg = '#0f0f11'; // Dark canvas background
-  const cardBg = '#18181a'; // Dark matte card background
-  const cardBgActive = '#1d1d21'; // Highlighted card background
-  const cardBorderDefault = '#2a2a2c'; // Extremely subtle border
-  const textPrimary = '#e3e3e3'; // Main text
-  const textSecondary = '#b3b3b3'; // Gray text
-  const textMuted = '#666668'; // Muted dark grey
-
-  // Note Search Filtering
-  const filteredNotes = useMemo(() => {
-    if (!noteSearch.trim()) return state.notes;
-    return state.notes.filter(note => 
-      note.title.toLowerCase().includes(noteSearch.toLowerCase()) ||
-      note.content.toLowerCase().includes(noteSearch.toLowerCase())
-    );
-  }, [state.notes, noteSearch]);
-
-  const renderConnections = () => {
-    const allEdges: JSX.Element[] = [];
-    
-    // Wiki links relationships between notes
-    wikilinkEdges.forEach(edge => {
-      const from = findCard(edge.from);
-      const to = findCard(edge.to);
-      if (!from || !to) return;
-      const { fromSide, toSide } = getBestSides(from, to);
-      const p1 = getSidePt(from, fromSide);
-      const p2 = getSidePt(to, toSide);
-      allEdges.push(
-        <g key={`wiki-${edge.from}-${edge.to}`}>
-          <path
-            d={smartBezier(p1, fromSide, p2, toSide)}
-            stroke="rgba(127,109,242,0.22)"
-            strokeWidth={1.5 / zoom}
-            strokeDasharray={`${6 / zoom} ${4 / zoom}`}
-            fill="none"
-            style={{ pointerEvents: 'none' }}
-          />
-        </g>
-      );
+  const zoomToRect = (x: number, y: number, w: number, h: number, maxScale = 1.2) => {
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const padding = 100;
+    const cw = w + padding * 2;
+    const ch = h + padding * 2;
+    const scale = Math.min(rect.width / cw, rect.height / ch, maxScale);
+    const midX = x + w / 2;
+    const midY = y + h / 2;
+    setZoom(Number(scale.toFixed(2)));
+    setPan({
+      x: Math.round(rect.width / 2 - midX * scale),
+      y: Math.round(rect.height / 2 - midY * scale),
     });
-
-    // Explicit manual arrow connections
-    connections.forEach(conn => {
-      const from = findCard(conn.fromCard);
-      const to = findCard(conn.toCard);
-      if (!from || !to) return;
-      // Dynamically recalculate best sides based on current card positions
-      // This prevents Bezier curves from cutting through cards when they move
-      const { fromSide: dynFromSide, toSide: dynToSide } = getBestSides(from, to);
-      const p1 = getSidePt(from, dynFromSide);
-      const p2 = getSidePt(to, dynToSide);
-      const color = conn.color || CONN_COLORS[0]; // Soothing steel-blue slate color default
-      
-      allEdges.push(
-        <g key={conn.id}>
-          {/* Broad transparent path to capture hover & right-click context menu */}
-          <path
-            d={smartBezier(p1, dynFromSide, p2, dynToSide)}
-            stroke="transparent"
-            strokeWidth={14 / zoom}
-            fill="none"
-            style={{ cursor: 'context-menu', pointerEvents: 'stroke' }}
-            onMouseEnter={() => setHoveredConn(conn.id)}
-            onMouseLeave={() => setHoveredConn(null)}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              setLineContextMenu({
-                connId: conn.id,
-                x: e.clientX,
-                y: e.clientY,
-              });
-            }}
-          />
-          {/* Main visual connection path with toggled arrows markerEnd */}
-          <path
-            d={smartBezier(p1, dynFromSide, p2, dynToSide)}
-            stroke={color}
-            strokeWidth={hoveredConn === conn.id || lineContextMenu?.connId === conn.id ? 2.5 / zoom : 1.8 / zoom}
-            fill="none"
-            strokeOpacity={0.85}
-            markerEnd={showArrows ? `url(#arrow-${color.replace('#', '')})` : undefined}
-            style={{ pointerEvents: 'none', transition: 'stroke-width 0.1s ease' }}
-          />
-        </g>
-      );
-    });
-    
-    return allEdges;
   };
+
+  const fitToContent = () => {
+    if (cards.length === 0) {
+      resetView();
+      return;
+    }
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    cards.forEach((c) => {
+      minX = Math.min(minX, c.x);
+      minY = Math.min(minY, c.y);
+      maxX = Math.max(maxX, c.x + c.w);
+      maxY = Math.max(maxY, c.y + c.h);
+    });
+    zoomToRect(minX, minY, maxX - minX, maxY - minY, 1.2);
+  };
+
+  // Snap helper
+  const snapCoord = useCallback(
+    (val: number) => (snapToGrid ? Math.round(val / GRID_SIZE) * GRID_SIZE : Math.round(val)),
+    [snapToGrid]
+  );
+
+  // Wheel Pan & Zoom
+  const handleWheel = (e: React.WheelEvent) => {
+    e.preventDefault();
+    if (e.ctrlKey || e.metaKey) {
+      const rect = containerRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const mouseX = e.clientX - rect.left;
+      const mouseY = e.clientY - rect.top;
+
+      const zoomFactor = e.deltaY < 0 ? 1.1 : 0.9;
+      const nextZoom = Math.min(Math.max(Number((zoom * zoomFactor).toFixed(3)), 0.15), 3);
+
+      const worldX = (mouseX - pan.x) / zoom;
+      const worldY = (mouseY - pan.y) / zoom;
+
+      setZoom(nextZoom);
+      setPan({
+        x: mouseX - worldX * nextZoom,
+        y: mouseY - worldY * nextZoom,
+      });
+    } else {
+      setPan((p) => ({
+        x: p.x - e.deltaX,
+        y: p.y - e.deltaY,
+      }));
+    }
+  };
+
+  // Background Mouse Down (Pan)
+  const handleContainerMouseDown = (e: React.MouseEvent) => {
+    if (contextMenu) setContextMenu(null);
+    if (showSettingsMenu) setShowSettingsMenu(false);
+    if (showColorPicker) setShowColorPicker(false);
+
+    const target = e.target as HTMLElement;
+    const isInsideNode = target.closest('[data-canvas-node]');
+    const isInteractive = target.closest('button, input, textarea, a, [data-interactive]');
+
+    if (e.button === 1 || spacePressedRef.current || (!isInsideNode && !isInteractive && e.button === 0)) {
+      setSelectedCardId(null);
+      setSelectedEdgeId(null);
+      setEditingCardId(null);
+
+      isPanningRef.current = true;
+      panStartRef.current = {
+        mouseX: e.clientX,
+        mouseY: e.clientY,
+        initialPanX: pan.x,
+        initialPanY: pan.y,
+      };
+    }
+  };
+
+  // Double Click on Empty Canvas -> Create New Text Card at Cursor
+  const handleContainerDoubleClick = (e: React.MouseEvent) => {
+    if (isReadOnly) return;
+    const target = e.target as HTMLElement;
+    if (target.closest('[data-canvas-node]') || target.closest('button, input, textarea, a, [data-interactive]')) {
+      return;
+    }
+    const pt = clientToWorld(e.clientX, e.clientY);
+    const snapBefore = currentSnapshot();
+    const newCard: CanvasCard = {
+      id: `text-${Date.now()}`,
+      type: 'text',
+      x: snapCoord(pt.x - 140),
+      y: snapCoord(pt.y - 80),
+      w: 280,
+      h: 160,
+      content: '',
+    };
+    const nextCards = [...cardsRef.current, newCard];
+    setCards(nextCards);
+    setSelectedCardId(newCard.id);
+    setEditingCardId(newCard.id);
+    persistCanvas(nextCards, connectionsRef.current, snapBefore);
+  };
+
+  // Right Click Context Menu
+  const handleContextMenu = (e: React.MouseEvent) => {
+    const target = e.target as HTMLElement;
+    if (target.closest('[data-canvas-node]') || target.closest('button, input, textarea, a')) {
+      return;
+    }
+    e.preventDefault();
+    const pt = clientToWorld(e.clientX, e.clientY);
+    setContextMenu({
+      x: e.clientX,
+      y: e.clientY,
+      worldX: pt.x,
+      worldY: pt.y,
+    });
+  };
+
+  // Card Mouse Down (Start Dragging)
+  const handleCardMouseDown = (e: React.MouseEvent, card: CanvasCard) => {
+    if (spacePressedRef.current || e.button !== 0) return;
+
+    const target = e.target as HTMLElement;
+    if (
+      ['BUTTON', 'INPUT', 'TEXTAREA', 'A'].includes(target.tagName) ||
+      target.closest('[data-connection-port]') ||
+      target.closest('[data-resize-handle]')
+    ) {
+      return;
+    }
+
+    e.stopPropagation();
+    setSelectedCardId(card.id);
+    setSelectedEdgeId(null);
+    setShowColorPicker(false);
+
+    if (isReadOnly) return;
+
+    isDraggingCardRef.current = true;
+    const initialMap: Record<string, { x: number; y: number }> = {};
+    initialMap[card.id] = { x: card.x, y: card.y };
+
+    if (card.type === 'group') {
+      cardsRef.current.forEach((other) => {
+        if (
+          other.id !== card.id &&
+          other.x >= card.x &&
+          other.y >= card.y &&
+          other.x + other.w <= card.x + card.w &&
+          other.y + other.h <= card.y + card.h
+        ) {
+          initialMap[other.id] = { x: other.x, y: other.y };
+        }
+      });
+    }
+
+    dragInfoRef.current = {
+      cardId: card.id,
+      startX: e.clientX,
+      startY: e.clientY,
+      cardsMap: initialMap,
+      beforeSnapshot: currentSnapshot(),
+    };
+  };
+
+  // Resize Handle Mouse Down
+  const handleResizeMouseDown = (e: React.MouseEvent, card: CanvasCard, handle: string) => {
+    if (isReadOnly) return;
+    e.stopPropagation();
+    isResizingRef.current = true;
+    resizeInfoRef.current = {
+      cardId: card.id,
+      handle,
+      startX: e.clientX,
+      startY: e.clientY,
+      initial: { x: card.x, y: card.y, w: card.w, h: card.h },
+      beforeSnapshot: currentSnapshot(),
+    };
+  };
+
+  // Connection Port Mouse Down
+  const handlePortMouseDown = (e: React.MouseEvent, cardId: string, side: CanvasSide) => {
+    if (isReadOnly) return;
+    e.stopPropagation();
+    const pt = clientToWorld(e.clientX, e.clientY);
+    setActiveConnection({ cardId, side, currentPt: pt });
+  };
+
+  // Global Mouse Move & Mouse Up Listeners
+  useEffect(() => {
+    const handleMouseMove = (e: MouseEvent) => {
+      if (isPanningRef.current) {
+        const dx = e.clientX - panStartRef.current.mouseX;
+        const dy = e.clientY - panStartRef.current.mouseY;
+        setPan({
+          x: Math.round(panStartRef.current.initialPanX + dx),
+          y: Math.round(panStartRef.current.initialPanY + dy),
+        });
+      }
+
+      if (isDraggingCardRef.current && dragInfoRef.current) {
+        const dx = (e.clientX - dragInfoRef.current.startX) / zoom;
+        const dy = (e.clientY - dragInfoRef.current.startY) / zoom;
+        const map = dragInfoRef.current.cardsMap;
+        const primaryId = dragInfoRef.current.cardId;
+        const primaryOrig = map[primaryId];
+
+        let targetDx = dx;
+        let targetDy = dy;
+
+        if (primaryOrig) {
+          let nx = primaryOrig.x + dx;
+          let ny = primaryOrig.y + dy;
+
+          // Snap to objects (edge/center alignment within 10px)
+          if (snapToObjects) {
+            const movingCard = cardsRef.current.find((c) => c.id === primaryId);
+            if (movingCard) {
+              for (const other of cardsRef.current) {
+                if (map[other.id]) continue;
+                if (Math.abs(nx - other.x) < 10) nx = other.x;
+                else if (Math.abs(nx + movingCard.w - (other.x + other.w)) < 10) nx = other.x + other.w - movingCard.w;
+                if (Math.abs(ny - other.y) < 10) ny = other.y;
+                else if (Math.abs(ny + movingCard.h - (other.y + other.h)) < 10) ny = other.y + other.h - movingCard.h;
+              }
+            }
+          }
+
+          if (snapToGrid) {
+            nx = Math.round(nx / GRID_SIZE) * GRID_SIZE;
+            ny = Math.round(ny / GRID_SIZE) * GRID_SIZE;
+          }
+
+          targetDx = nx - primaryOrig.x;
+          targetDy = ny - primaryOrig.y;
+        }
+
+        setCards((prev) =>
+          prev.map((c) => {
+            if (map[c.id]) {
+              return {
+                ...c,
+                x: Math.round(map[c.id].x + targetDx),
+                y: Math.round(map[c.id].y + targetDy),
+              };
+            }
+            return c;
+          })
+        );
+      }
+
+      if (isResizingRef.current && resizeInfoRef.current) {
+        const dx = (e.clientX - resizeInfoRef.current.startX) / zoom;
+        const dy = (e.clientY - resizeInfoRef.current.startY) / zoom;
+        const { handle, initial } = resizeInfoRef.current;
+        const targetId = resizeInfoRef.current.cardId;
+
+        setCards((prev) =>
+          prev.map((c) => {
+            if (c.id !== targetId) return c;
+            let nx = initial.x;
+            let ny = initial.y;
+            let nw = initial.w;
+            let nh = initial.h;
+
+            if (handle.includes('e')) nw = Math.max(snapCoord(initial.w + dx), 100);
+            if (handle.includes('s')) nh = Math.max(snapCoord(initial.h + dy), 44);
+            if (handle.includes('w')) {
+              const rawNx = snapCoord(initial.x + dx);
+              const maxNx = initial.x + initial.w - 100;
+              nx = Math.min(rawNx, maxNx);
+              nw = initial.x + initial.w - nx;
+            }
+            if (handle.includes('n')) {
+              const rawNy = snapCoord(initial.y + dy);
+              const maxNy = initial.y + initial.h - 44;
+              ny = Math.min(rawNy, maxNy);
+              nh = initial.y + initial.h - ny;
+            }
+
+            return { ...c, x: Math.round(nx), y: Math.round(ny), w: Math.round(nw), h: Math.round(nh) };
+          })
+        );
+      }
+
+      if (activeConnection) {
+        const mouseWorld = clientToWorld(e.clientX, e.clientY);
+        setActiveConnection((prev) => (prev ? { ...prev, currentPt: mouseWorld } : null));
+
+        const candidate = cardsRef.current.find(
+          (c) =>
+            c.id !== activeConnection.cardId &&
+            mouseWorld.x >= c.x - 24 &&
+            mouseWorld.x <= c.x + c.w + 24 &&
+            mouseWorld.y >= c.y - 24 &&
+            mouseWorld.y <= c.y + c.h + 24
+        );
+        setConnectionSnapTargetId(candidate?.id || null);
+      }
+    };
+
+    const handleMouseUp = (e: MouseEvent) => {
+      isPanningRef.current = false;
+
+      if (isDraggingCardRef.current && dragInfoRef.current) {
+        const beforeSnap = dragInfoRef.current.beforeSnapshot;
+        isDraggingCardRef.current = false;
+        dragInfoRef.current = null;
+        persistCanvas(cardsRef.current, connectionsRef.current, beforeSnap);
+      }
+
+      if (isResizingRef.current && resizeInfoRef.current) {
+        const beforeSnap = resizeInfoRef.current.beforeSnapshot;
+        isResizingRef.current = false;
+        resizeInfoRef.current = null;
+        persistCanvas(cardsRef.current, connectionsRef.current, beforeSnap);
+      }
+
+      if (activeConnection) {
+        const mouseWorld = clientToWorld(e.clientX, e.clientY);
+
+        const targetCard = cardsRef.current.find(
+          (c) =>
+            c.id !== activeConnection.cardId &&
+            mouseWorld.x >= c.x - 28 &&
+            mouseWorld.x <= c.x + c.w + 28 &&
+            mouseWorld.y >= c.y - 28 &&
+            mouseWorld.y <= c.y + c.h + 28
+        );
+
+        if (targetCard) {
+          const snapBefore = currentSnapshot();
+          const targetSide = getClosestSide(targetCard, mouseWorld);
+          const newConnection: CanvasConnection = {
+            id: `edge-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+            fromCard: activeConnection.cardId,
+            fromSide: activeConnection.side,
+            toCard: targetCard.id,
+            toSide: targetSide,
+            toEnd: 'arrow',
+          };
+
+          const nextConns = [...connectionsRef.current, newConnection];
+          setConnections(nextConns);
+          persistCanvas(cardsRef.current, nextConns, snapBefore);
+        }
+
+        setActiveConnection(null);
+        setConnectionSnapTargetId(null);
+      }
+    };
+
+    window.addEventListener('mousemove', handleMouseMove);
+    window.addEventListener('mouseup', handleMouseUp);
+    return () => {
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mouseup', handleMouseUp);
+    };
+  }, [activeConnection, clientToWorld, zoom, persistCanvas, snapToGrid, snapToObjects, snapCoord, currentSnapshot]);
+
+  // Keyboard Shortcuts
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.code === 'Space' && !editingCardId && !['INPUT', 'TEXTAREA'].includes((e.target as HTMLElement).tagName)) {
+        setIsSpacePressed(true);
+        spacePressedRef.current = true;
+      }
+
+      if (editingCardId) return;
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
+        return;
+      }
+
+      if ((e.key === 'Delete' || e.key === 'Backspace') && !isReadOnly) {
+        if (selectedCardId) {
+          const snapBefore = currentSnapshot();
+          const nextCards = cardsRef.current.filter((c) => c.id !== selectedCardId);
+          const nextConns = connectionsRef.current.filter(
+            (conn) => conn.fromCard !== selectedCardId && conn.toCard !== selectedCardId
+          );
+          setCards(nextCards);
+          setConnections(nextConns);
+          setSelectedCardId(null);
+          persistCanvas(nextCards, nextConns, snapBefore);
+        } else if (selectedEdgeId) {
+          const snapBefore = currentSnapshot();
+          const nextConns = connectionsRef.current.filter((conn) => conn.id !== selectedEdgeId);
+          setConnections(nextConns);
+          setSelectedEdgeId(null);
+          persistCanvas(cardsRef.current, nextConns, snapBefore);
+        }
+      } else if (e.key === 'Escape') {
+        setSelectedCardId(null);
+        setSelectedEdgeId(null);
+        setEditingCardId(null);
+        setContextMenu(null);
+        setShowSettingsMenu(false);
+        setShowColorPicker(false);
+      } else if ((e.ctrlKey || e.metaKey) && e.key === 'd' && selectedCardId && !isReadOnly) {
+        e.preventDefault();
+        const target = cardsRef.current.find((c) => c.id === selectedCardId);
+        if (target) duplicateCard(target);
+      }
+    };
+
+    const handleKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space') {
+        setIsSpacePressed(false);
+        spacePressedRef.current = false;
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keyup', handleKeyUp);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
+    };
+  }, [selectedCardId, selectedEdgeId, editingCardId, isReadOnly, persistCanvas, handleUndo, handleRedo, currentSnapshot]);
+
+  // Card Operations
+  const updateCard = (id: string, updates: Partial<CanvasCard>, recordHistory = false) => {
+    const snapBefore = recordHistory ? currentSnapshot() : undefined;
+    const nextCards = cardsRef.current.map((c) => (c.id === id ? { ...c, ...updates } : c));
+    setCards(nextCards);
+    persistCanvas(nextCards, connectionsRef.current, snapBefore);
+  };
+
+  const deleteCard = (id: string) => {
+    const snapBefore = currentSnapshot();
+    const nextCards = cardsRef.current.filter((c) => c.id !== id);
+    const nextConns = connectionsRef.current.filter((conn) => conn.fromCard !== id && conn.toCard !== id);
+    setCards(nextCards);
+    setConnections(nextConns);
+    if (selectedCardId === id) setSelectedCardId(null);
+    persistCanvas(nextCards, nextConns, snapBefore);
+  };
+
+  const duplicateCard = (card: CanvasCard) => {
+    const snapBefore = currentSnapshot();
+    const cloned: CanvasCard = {
+      ...card,
+      id: `${card.type}-${Date.now()}`,
+      x: card.x + 20,
+      y: card.y + 20,
+    };
+    const nextCards = [...cardsRef.current, cloned];
+    setCards(nextCards);
+    setSelectedCardId(cloned.id);
+    persistCanvas(nextCards, connectionsRef.current, snapBefore);
+  };
+
+  // Creation Actions
+  const addTextCard = (customWorldPos?: { x: number; y: number }) => {
+    if (isReadOnly) return;
+    const snapBefore = currentSnapshot();
+    const center = customWorldPos || clientToWorld(window.innerWidth / 2, window.innerHeight / 2);
+    const newCard: CanvasCard = {
+      id: `text-${Date.now()}`,
+      type: 'text',
+      x: snapCoord(center.x - 140),
+      y: snapCoord(center.y - 80),
+      w: 280,
+      h: 160,
+      content: '',
+    };
+    const nextCards = [...cardsRef.current, newCard];
+    setCards(nextCards);
+    setSelectedCardId(newCard.id);
+    setEditingCardId(newCard.id);
+    persistCanvas(nextCards, connectionsRef.current, snapBefore);
+  };
+
+  const addGroupCard = (customWorldPos?: { x: number; y: number }) => {
+    if (isReadOnly) return;
+    const snapBefore = currentSnapshot();
+    const center = customWorldPos || clientToWorld(window.innerWidth / 2, window.innerHeight / 2);
+    const newCard: CanvasCard = {
+      id: `group-${Date.now()}`,
+      type: 'group',
+      label: 'Group',
+      x: snapCoord(center.x - 220),
+      y: snapCoord(center.y - 160),
+      w: 440,
+      h: 320,
+    };
+    const nextCards = [...cardsRef.current, newCard];
+    setCards(nextCards);
+    setSelectedCardId(newCard.id);
+    persistCanvas(nextCards, connectionsRef.current, snapBefore);
+  };
+
+  const addNoteCard = (noteId: string, customWorldPos?: { x: number; y: number }) => {
+    if (isReadOnly) return;
+    const note = notes.find((n) => n.id === noteId);
+    if (!note) return;
+    const snapBefore = currentSnapshot();
+    const center = customWorldPos || clientToWorld(window.innerWidth / 2, window.innerHeight / 2);
+    const newCard: CanvasCard = {
+      id: `file-${Date.now()}`,
+      type: 'file',
+      noteId: note.id,
+      file: `${note.title}.md`,
+      content: note.content,
+      x: snapCoord(center.x - 160),
+      y: snapCoord(center.y - 140),
+      w: 320,
+      h: 280,
+    };
+    const nextCards = [...cardsRef.current, newCard];
+    setCards(nextCards);
+    setSelectedCardId(newCard.id);
+    setShowNotePicker(false);
+    persistCanvas(nextCards, connectionsRef.current, snapBefore);
+  };
+
+  const addLinkCard = (customWorldPos?: { x: number; y: number }) => {
+    if (isReadOnly || !linkInput.trim()) return;
+    const snapBefore = currentSnapshot();
+    const center = customWorldPos || clientToWorld(window.innerWidth / 2, window.innerHeight / 2);
+    const newCard: CanvasCard = {
+      id: `link-${Date.now()}`,
+      type: 'link',
+      url: linkInput.trim(),
+      x: snapCoord(center.x - 160),
+      y: snapCoord(center.y - 80),
+      w: 320,
+      h: 160,
+    };
+    const nextCards = [...cardsRef.current, newCard];
+    setCards(nextCards);
+    setSelectedCardId(newCard.id);
+    setLinkInput('');
+    setShowLinkModal(false);
+    persistCanvas(nextCards, connectionsRef.current, snapBefore);
+  };
+
+  // JSON Canvas 1.0 Spec Import & Export
+  const exportToCanvasFile = () => {
+    const jsonNodes: JSONCanvasNode[] = cards.map((c) => {
+      if (c.type === 'group') {
+        return {
+          id: c.id,
+          type: 'group',
+          x: c.x,
+          y: c.y,
+          width: c.w,
+          height: c.h,
+          label: c.label || 'Group',
+          color: c.color,
+        };
+      }
+      if (c.type === 'file' || c.type === 'note') {
+        const note = notes.find((n) => n.id === c.noteId);
+        return {
+          id: c.id,
+          type: 'file',
+          file: c.file || (note ? `${note.title}.md` : 'Note.md'),
+          x: c.x,
+          y: c.y,
+          width: c.w,
+          height: c.h,
+          color: c.color,
+        };
+      }
+      if (c.type === 'link') {
+        return {
+          id: c.id,
+          type: 'link',
+          url: c.url || '',
+          x: c.x,
+          y: c.y,
+          width: c.w,
+          height: c.h,
+          color: c.color,
+        };
+      }
+      return {
+        id: c.id,
+        type: 'text',
+        text: c.content || '',
+        x: c.x,
+        y: c.y,
+        width: c.w,
+        height: c.h,
+        color: c.color,
+      };
+    });
+
+    const jsonEdges: JSONCanvasEdge[] = connections.map((conn) => ({
+      id: conn.id,
+      fromNode: conn.fromCard,
+      fromSide: conn.fromSide,
+      fromEnd: conn.fromEnd || 'none',
+      toNode: conn.toCard,
+      toSide: conn.toSide,
+      toEnd: conn.toEnd || 'arrow',
+      color: conn.color,
+      label: conn.label,
+    }));
+
+    const canvasData: JSONCanvasData = {
+      nodes: jsonNodes,
+      edges: jsonEdges,
+    };
+
+    const blob = new Blob([JSON.stringify(canvasData, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `canvas-${Date.now()}.canvas`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImportFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      try {
+        const parsed = JSON.parse(event.target?.result as string) as JSONCanvasData;
+        if (!parsed || !Array.isArray(parsed.nodes)) return;
+        const snapBefore = currentSnapshot();
+
+        const importedCards: CanvasCard[] = parsed.nodes.map((n) => {
+          if (n.type === 'group') {
+            return {
+              id: n.id,
+              type: 'group',
+              label: n.label || 'Group',
+              x: n.x,
+              y: n.y,
+              w: n.width,
+              h: n.height,
+              color: n.color,
+            };
+          }
+          if (n.type === 'file') {
+            const matched = notes.find((note) => note.title === n.file?.replace(/\.md$/, ''));
+            return {
+              id: n.id,
+              type: 'file',
+              file: n.file,
+              noteId: matched?.id,
+              content: matched?.content || `Referenced: ${n.file}`,
+              x: n.x,
+              y: n.y,
+              w: n.width,
+              h: n.height,
+              color: n.color,
+            };
+          }
+          if (n.type === 'link') {
+            return {
+              id: n.id,
+              type: 'link',
+              url: n.url || '',
+              x: n.x,
+              y: n.y,
+              w: n.width,
+              h: n.height,
+              color: n.color,
+            };
+          }
+          return {
+            id: n.id,
+            type: 'text',
+            content: n.text || '',
+            x: n.x,
+            y: n.y,
+            w: n.width,
+            h: n.height,
+            color: n.color,
+          };
+        });
+
+        const importedEdges: CanvasConnection[] = (parsed.edges || []).map((edge) => ({
+          id: edge.id,
+          fromCard: edge.fromNode,
+          toCard: edge.toNode,
+          fromSide: edge.fromSide || 'right',
+          toSide: edge.toSide || 'left',
+          fromEnd: edge.fromEnd,
+          toEnd: edge.toEnd || 'arrow',
+          color: edge.color,
+          label: edge.label,
+        }));
+
+        setCards(importedCards);
+        setConnections(importedEdges);
+        persistCanvas(importedCards, importedEdges, snapBefore);
+        setTimeout(fitToContent, 100);
+      } catch {
+        alert('Could not parse .canvas JSON file');
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  const cardMap = useMemo(() => new Map(cards.map((c) => [c.id, c])), [cards]);
+  const selectedCard = useMemo(() => cards.find((c) => c.id === selectedCardId), [cards, selectedCardId]);
+
+  const groupCards = useMemo(() => cards.filter((c) => c.type === 'group'), [cards]);
+  const contentCards = useMemo(() => cards.filter((c) => c.type !== 'group'), [cards]);
+
+  const filteredNotes = useMemo(() => {
+    if (!noteSearch.trim()) return notes;
+    const q = noteSearch.toLowerCase();
+    return notes.filter((n) => n.title.toLowerCase().includes(q) || n.content.toLowerCase().includes(q));
+  }, [notes, noteSearch]);
+
+  // Compute screen coordinates for floating selected node toolbar (directly above selected node)
+  const selectedNodeToolbarPos = useMemo(() => {
+    if (!selectedCard) return null;
+    const screenX = selectedCard.x * zoom + pan.x + (selectedCard.w * zoom) / 2;
+    const screenY = selectedCard.y * zoom + pan.y - 36;
+    return {
+      left: Math.max(160, Math.min(window.innerWidth - 160, screenX)),
+      top: Math.max(16, screenY),
+    };
+  }, [selectedCard, pan, zoom]);
 
   return (
     <div
       ref={containerRef}
-      className="fixed inset-0 animate-fade-in overflow-hidden select-none"
-      style={{ zIndex: 110, background: canvasBg, fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif' }}
-      onMouseMove={handleMouseMove}
-      onMouseUp={handleMouseUp}
-      onMouseLeave={handleMouseUp}
       onWheel={handleWheel}
-      onContextMenu={(e) => e.preventDefault()}
+      onMouseDown={handleContainerMouseDown}
+      onDoubleClick={handleContainerDoubleClick}
+      onContextMenu={handleContextMenu}
+      style={{
+        position: 'fixed',
+        inset: 0,
+        backgroundColor: 'var(--bg-base, #1e1e1e)',
+        backgroundImage: `radial-gradient(circle, var(--border-light, rgba(128, 128, 128, 0.35)) ${Math.max(1, Math.min(1.5, zoom))}px, transparent ${Math.max(1, Math.min(1.5, zoom))}px)`,
+        backgroundSize: `${20 * zoom}px ${20 * zoom}px`,
+        backgroundPosition: `${pan.x}px ${pan.y}px`,
+        overflow: 'hidden',
+        userSelect: 'none',
+        zIndex: 50,
+        cursor: isSpacePressed ? 'grab' : 'default',
+        fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Inter", sans-serif',
+      }}
     >
-      {/* Infinite grid background */}
+      {/* =====================================================================
+          TOP-RIGHT VERTICAL CANVAS CONTROLS
+          ===================================================================== */}
       <div
+        data-interactive="true"
         style={{
           position: 'absolute',
-          inset: 0,
-          backgroundImage: `radial-gradient(circle, rgba(255,255,255,0.065) 1.2px, transparent 1.2px)`,
-          backgroundSize: `${20 * zoom}px ${20 * zoom}px`,
-          backgroundPosition: `${pan.x % (20 * zoom)}px ${pan.y % (20 * zoom)}px`,
-          pointerEvents: 'none',
+          top: 12,
+          right: 12,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 8,
+          zIndex: 60,
         }}
-      />
-
-      {/* Cards viewport layer */}
-      <div
-        style={{
-          position: 'absolute',
-          inset: 0,
-          transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
-          transformOrigin: '0 0',
-          zIndex: 1,
-        }}
-        onMouseDown={handleCanvasMouseDown}
       >
-        {/* Card and Frame node maps */}
-        {filteredCards.map(card => {
-          const isNote = card.type === 'note';
-          const isImage = card.id.startsWith('image');
-          const isFrame = card.id.startsWith('frame');
-          
-          const note = isNote ? state.notes.find(n => n.id === card.noteId) : null;
-          const isActive = isNote && note?.id === state.activeNoteId;
-          
-          const previewLines = isNote && note
-            ? note.content.split('\n').filter(line => line.trim() && !line.startsWith('#')).slice(0, 10).join('\n')
-            : '';
-            
-          const titleLine = isNote && note
-            ? note.content.split('\n').find(l => l.startsWith('# '))?.replace(/^# /, '') || note.title
-            : isImage
-            ? t('canvas.pngAttachment')
-            : isFrame
-            ? t('canvas.frameGroup')
-            : t('canvas.textCard');
-            
-          const colorIdx = cardColors[card.id] ?? 0;
-          const cardColor = CARD_COLORS[colorIdx];
-          const isColorPickerOpen = colorPickerOpen === card.id;
-          const isSelected = selectedCard === card.id;
-          
-          const cardBorder = isSelected 
-            ? (colorIdx > 0 ? cardColor.border : accentColor)
-            : isActive 
-            ? accentColor 
-            : colorIdx > 0 
-            ? cardColor.border 
-            : cardBorderDefault;
-            
-          const edges: Side[] = ['top', 'right', 'bottom', 'left'];
-          
-          const getAnchorDotStyle = (side: Side): React.CSSProperties => {
-            const dotSize = 10 / zoom;
-            const isSnapped = snapTarget?.cardId === card.id && snapTarget?.side === side;
-            const isSource = connDrag?.fromCard === card.id && connDrag?.fromSide === side;
-            const isVisible = hoveredCard === card.id || connDrag !== null;
-            const isAnchorActive = isSnapped || isSource;
-            const finalSize = isAnchorActive ? dotSize * 1.5 : dotSize;
-            
-            const dotBorderColor = isAnchorActive ? '#ffffff' : (colorIdx > 0 ? cardColor.border : 'rgba(127,109,242,0.8)');
-            const dotBg = isAnchorActive ? accentColor : '#18181a';
-            
-            const base: React.CSSProperties = {
-              position: 'absolute',
-              width: finalSize,
-              height: finalSize,
-              borderRadius: '50%',
-              background: dotBg,
-              border: `${1.5 / zoom}px solid ${dotBorderColor}`,
-              cursor: 'crosshair',
-              zIndex: 12,
-              opacity: isVisible || isAnchorActive ? 1 : 0,
-              transition: 'opacity 0.15s ease, transform 0.1s ease, width 0.1s ease, height 0.1s ease',
-              transform: 'translate(-50%, -50%)',
-              boxShadow: isAnchorActive
-                ? `0 0 ${8 / zoom}px ${accentColor}, 0 0 ${16 / zoom}px rgba(127,109,242,0.4)`
-                : `0 2px ${5 / zoom}px rgba(0,0,0,0.5)`,
-              pointerEvents: isVisible || isAnchorActive ? 'auto' : 'none',
-            };
-            if (side === 'top') return { ...base, top: 0, left: '50%' };
-            if (side === 'bottom') return { ...base, top: '100%', left: '50%' };
-            if (side === 'left') return { ...base, top: '50%', left: 0 };
-            return { ...base, top: '50%', left: '100%' };
-          };
+        {/* Close Canvas */}
+        <div style={controlGroupStyle}>
+          <button
+            onClick={() => dispatch({ type: 'TOGGLE_CANVAS_VIEW' })}
+            title="Close Canvas (Esc)"
+            style={controlItemStyle}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.color = '#dadada';
+              e.currentTarget.style.backgroundColor = 'rgba(255,255,255,0.06)';
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.color = '#999';
+              e.currentTarget.style.backgroundColor = 'transparent';
+            }}
+          >
+            <X size={15} />
+          </button>
+        </div>
+
+        {/* Settings Gear */}
+        <div style={{ position: 'relative' }}>
+          <div style={controlGroupStyle}>
+            <button
+              onClick={() => setShowSettingsMenu((s) => !s)}
+              title="Canvas settings"
+              style={{
+                ...controlItemStyle,
+                color: showSettingsMenu ? ACCENT_COLOR : '#999',
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.color = showSettingsMenu ? ACCENT_COLOR : '#dadada';
+                e.currentTarget.style.backgroundColor = 'rgba(255,255,255,0.06)';
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.color = showSettingsMenu ? ACCENT_COLOR : '#999';
+                e.currentTarget.style.backgroundColor = 'transparent';
+              }}
+            >
+              <Settings size={15} />
+            </button>
+          </div>
+
+          {showSettingsMenu && (
+            <div
+              style={{
+                position: 'absolute',
+                top: 0,
+                right: 40,
+                width: 190,
+                backgroundColor: 'var(--bg-elevated, #262626)',
+                border: '1px solid var(--border, #3c3c3c)',
+                borderRadius: 8,
+                boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
+                padding: 4,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 2,
+                zIndex: 80,
+              }}
+            >
+              <button
+                onClick={() => setSnapToGrid((v) => !v)}
+                style={settingsItemStyle}
+              >
+                <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <Grid size={14} /> Snap to grid
+                </span>
+                {snapToGrid && <Check size={14} color="#dadada" />}
+              </button>
+              <button
+                onClick={() => setSnapToObjects((v) => !v)}
+                style={settingsItemStyle}
+              >
+                <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <Magnet size={14} /> Snap to objects
+                </span>
+                {snapToObjects && <Check size={14} color="#dadada" />}
+              </button>
+              <button
+                onClick={() => setIsReadOnly((v) => !v)}
+                style={settingsItemStyle}
+              >
+                <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <Lock size={14} /> Read-only
+                </span>
+                {isReadOnly && <Check size={14} color="#dadada" />}
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Zoom Controls Group */}
+        <div style={controlGroupStyle}>
+          <button
+            onClick={zoomIn}
+            title="Zoom in"
+            style={{ ...controlItemStyle, borderBottom: '1px solid #303030' }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.color = '#dadada';
+              e.currentTarget.style.backgroundColor = 'rgba(255,255,255,0.06)';
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.color = '#999';
+              e.currentTarget.style.backgroundColor = 'transparent';
+            }}
+          >
+            <Plus size={15} />
+          </button>
+          <button
+            onClick={resetView}
+            title={`Reset zoom (${Math.round(zoom * 100)}%)`}
+            style={{ ...controlItemStyle, borderBottom: '1px solid #303030' }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.color = '#dadada';
+              e.currentTarget.style.backgroundColor = 'rgba(255,255,255,0.06)';
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.color = '#999';
+              e.currentTarget.style.backgroundColor = 'transparent';
+            }}
+          >
+            <RotateCcw size={14} />
+          </button>
+          <button
+            onClick={fitToContent}
+            title="Zoom to fit"
+            style={{ ...controlItemStyle, borderBottom: '1px solid #303030' }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.color = '#dadada';
+              e.currentTarget.style.backgroundColor = 'rgba(255,255,255,0.06)';
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.color = '#999';
+              e.currentTarget.style.backgroundColor = 'transparent';
+            }}
+          >
+            <Maximize2 size={14} />
+          </button>
+          <button
+            onClick={zoomOut}
+            title="Zoom out"
+            style={controlItemStyle}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.color = '#dadada';
+              e.currentTarget.style.backgroundColor = 'rgba(255,255,255,0.06)';
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.color = '#999';
+              e.currentTarget.style.backgroundColor = 'transparent';
+            }}
+          >
+            <Minus size={15} />
+          </button>
+        </div>
+
+        {/* Undo / Redo Group */}
+        <div style={controlGroupStyle}>
+          <button
+            onClick={handleUndo}
+            disabled={history.length === 0}
+            title="Undo (Ctrl+Z)"
+            style={{
+              ...controlItemStyle,
+              borderBottom: '1px solid #303030',
+              color: history.length === 0 ? '#555' : '#999',
+              cursor: history.length === 0 ? 'default' : 'pointer',
+            }}
+          >
+            <Undo2 size={14} />
+          </button>
+          <button
+            onClick={handleRedo}
+            disabled={redoStack.length === 0}
+            title="Redo (Ctrl+Shift+Z)"
+            style={{
+              ...controlItemStyle,
+              color: redoStack.length === 0 ? '#555' : '#999',
+              cursor: redoStack.length === 0 ? 'default' : 'pointer',
+            }}
+          >
+            <Redo2 size={14} />
+          </button>
+        </div>
+      </div>
+
+      {/* =====================================================================
+          TRANSFORMED WORLD LAYER (Direct 1:1 Canvas World Coordinates)
+          ===================================================================== */}
+      <div
+        id="canvas-background-layer"
+        style={{
+          position: 'absolute',
+          left: 0,
+          top: 0,
+          width: '100%',
+          height: '100%',
+          transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
+          transformOrigin: '0 0',
+          willChange: 'transform',
+        }}
+      >
+        {/* SVG CONNECTIONS & ARROWS LAYER */}
+        <svg
+          style={{
+            position: 'absolute',
+            left: 0,
+            top: 0,
+            width: '100%',
+            height: '100%',
+            pointerEvents: 'none',
+            overflow: 'visible',
+            zIndex: 10,
+          }}
+        >
+          {connections.map((conn) => {
+            const fromCard = cardMap.get(conn.fromCard);
+            const toCard = cardMap.get(conn.toCard);
+            if (!fromCard || !toCard) return null;
+
+            const a = getSidePoint(fromCard, conn.fromSide);
+            const l = getSidePoint(toCard, conn.toSide);
+            const hasFromArrow = conn.fromEnd === 'arrow';
+            const hasToArrow = conn.toEnd !== 'none';
+
+            const s = hasFromArrow ? offsetFromSide(a, conn.fromSide, 5) : a;
+            const c = hasToArrow ? offsetFromSide(l, conn.toSide, 5) : l;
+
+            const pathD = createBezierCurve(s, conn.fromSide, c, conn.toSide);
+            const mid = getBezierMidpoint(s, conn.fromSide, c, conn.toSide);
+            const isSelected = selectedEdgeId === conn.id;
+            const isHovered = hoveredEdgeId === conn.id;
+            const colorObj = resolveColor(conn.color, DEFAULT_EDGE_COLOR);
+            const lineColor = isSelected ? ACCENT_COLOR : colorObj.border;
+
+            return (
+              <g
+                key={conn.id}
+                style={{ pointerEvents: 'auto' }}
+                onMouseEnter={() => setHoveredEdgeId(conn.id)}
+                onMouseLeave={() => setHoveredEdgeId(null)}
+              >
+                <path
+                  d={pathD}
+                  fill="none"
+                  stroke="transparent"
+                  strokeWidth={18}
+                  style={{ cursor: 'pointer' }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSelectedEdgeId(conn.id);
+                    setSelectedCardId(null);
+                  }}
+                />
+                <path
+                  d={pathD}
+                  fill="none"
+                  stroke={lineColor}
+                  strokeWidth={isSelected ? 3 : isHovered ? 3.5 : 1.75}
+                  style={{ cursor: 'pointer', transition: 'stroke-width 0.1s ease-out' }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSelectedEdgeId(conn.id);
+                    setSelectedCardId(null);
+                  }}
+                />
+                {hasFromArrow && (
+                  <g
+                    transform={`translate(${a.x}, ${a.y}) rotate(${getArrowRotation(conn.fromSide)})`}
+                    style={{ pointerEvents: 'none' }}
+                  >
+                    <polygon points="0,0 5,8 -5,8" fill={lineColor} />
+                  </g>
+                )}
+                {hasToArrow && (
+                  <g
+                    transform={`translate(${l.x}, ${l.y}) rotate(${getArrowRotation(conn.toSide)})`}
+                    style={{ pointerEvents: 'none' }}
+                  >
+                    <polygon points="0,0 5,8 -5,8" fill={lineColor} />
+                  </g>
+                )}
+                {conn.label && (
+                  <g
+                    transform={`translate(${mid.x}, ${mid.y})`}
+                    style={{ cursor: 'pointer' }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSelectedEdgeId(conn.id);
+                    }}
+                  >
+                    <rect
+                      x={-((conn.label.length * 7 + 16) / 2)}
+                      y={-12}
+                      width={conn.label.length * 7 + 16}
+                      height={24}
+                      rx={4}
+                      fill="var(--bg-surface, #1e1e1e)"
+                      stroke={isSelected ? ACCENT_COLOR : lineColor}
+                      strokeWidth={1}
+                    />
+                    <text
+                      textAnchor="middle"
+                      dominantBaseline="middle"
+                      fill="var(--text, #dadada)"
+                      fontSize={12}
+                      fontWeight={500}
+                    >
+                      {conn.label}
+                    </text>
+                  </g>
+                )}
+              </g>
+            );
+          })}
+
+          {activeConnection && (
+            (() => {
+              const fromCard = cardMap.get(activeConnection.cardId);
+              if (!fromCard) return null;
+              const p1 = getSidePoint(fromCard, activeConnection.side);
+              const pathD = createBezierCurve(p1, activeConnection.side, activeConnection.currentPt, null);
+              return (
+                <path
+                  d={pathD}
+                  fill="none"
+                  stroke={ACCENT_COLOR}
+                  strokeWidth={2}
+                />
+              );
+            })()
+          )}
+        </svg>
+
+        {/* 1. GROUPS LAYER */}
+        {groupCards.map((card) => {
+          const col = resolveColor(card.color, '#404040');
+          const isSelected = selectedCardId === card.id;
+          const borderCol = isSelected ? (col.isThemed ? col.border : ACCENT_COLOR) : col.border;
 
           return (
             <div
               key={card.id}
+              data-canvas-node="true"
+              onMouseDown={(e) => handleCardMouseDown(e, card)}
               style={{
                 position: 'absolute',
                 left: card.x,
                 top: card.y,
                 width: card.w,
                 height: card.h,
-                // If it is a Frame, render it transparent, glassy, and with a dashed border
-                background: isFrame 
-                  ? (isSelected ? 'rgba(255,255,255,0.02)' : 'rgba(255,255,255,0.005)') 
-                  : (isActive ? cardBgActive : cardBg),
-                border: isFrame 
-                  ? `${isSelected ? 2 : 1.5}px dashed ${isSelected ? accentColor : (colorIdx > 0 ? cardColor.border : '#444448')}`
-                  : `${isSelected ? 2 : 1.5}px solid ${cardBorder}`,
-                borderRadius: isFrame ? 12 / zoom : 8 / zoom,
-                boxShadow: isSelected
-                  ? `0 0 0 1px ${cardBorder}40, 0 10px 30px rgba(0,0,0,0.6)`
-                  : colorIdx > 0
-                  ? `0 4px 20px ${cardColor.glow}, 0 4px 20px rgba(0,0,0,0.4)`
-                  : '0 4px 20px rgba(0,0,0,0.4)',
-                display: 'flex',
-                flexDirection: 'column',
-                overflow: 'visible',
-                transition: 'box-shadow 0.15s ease, border-color 0.15s ease, background-color 0.15s',
-                // frames must have lower zIndex and allow clicks inside to fall through
-                zIndex: isFrame ? 1 : 2,
-                pointerEvents: isFrame ? 'none' : 'auto',
-              }}
-              onClick={e => {
-                e.stopPropagation();
-                setSelectedCard(card.id);
-                setColorPickerOpen(null);
-              }}
-              onDoubleClick={() => {
-                if (isNote && card.noteId) {
-                  dispatch({ type: 'OPEN_TAB', payload: card.noteId });
-                }
-              }}
-              onMouseEnter={() => setHoveredCard(card.id)}
-              onMouseLeave={() => { setHoveredCard(null); }}
-              // Right-Click on Card opens custom Context Menu to change colors or delete card!
-              onContextMenu={e => {
-                e.preventDefault();
-                e.stopPropagation();
-                setSelectedCard(card.id);
-                setCardContextMenu({
-                  cardId: card.id,
-                  x: e.clientX,
-                  y: e.clientY,
-                });
+                backgroundColor: col.bg,
+                border: `${isSelected ? 1.5 : 1}px solid ${borderCol}`,
+                borderRadius: 8,
+                zIndex: 5,
+                boxSizing: 'border-box',
+                cursor: isReadOnly ? 'default' : 'grab',
               }}
             >
-              {/* Connection anchor dots */}
-              {!isFrame && edges.map(side => (
-                <div
-                  key={side}
-                  style={getAnchorDotStyle(side)}
-                  onMouseDown={e => {
-                    e.stopPropagation();
-                    e.preventDefault();
-                    const fromCard = filteredCards.find(c => c.id === card.id)!;
-                    const pt = getSidePt(fromCard, side);
-                    connDragRef.current = { fromCard: card.id, fromSide: side, mx: pt.x, my: pt.y, toSide: null };
-                    setConnDrag({ fromCard: card.id, fromSide: side, mx: pt.x, my: pt.y, toSide: null });
-                  }}
-                />
-              ))}
-
-              {/* Resizing handles */}
-              {isSelected && (
-                <>
-                  {/* Top-Left handle */}
-                  <div style={{ position: 'absolute', top: -4, left: -4, width: 7, height: 7, background: cardBorder, border: '1px solid #fff', borderRadius: 1 }} />
-                  {/* Top-Right handle */}
-                  <div style={{ position: 'absolute', top: -4, right: -4, width: 7, height: 7, background: cardBorder, border: '1px solid #fff', borderRadius: 1 }} />
-                  {/* Bottom-Left handle */}
-                  <div style={{ position: 'absolute', bottom: -4, left: -4, width: 7, height: 7, background: cardBorder, border: '1px solid #fff', borderRadius: 1 }} />
-                  {/* Bottom-Right active handle */}
-                  <div style={{ position: 'absolute', bottom: -4, right: -4, width: 7, height: 7, background: cardBorder, border: '1px solid #fff', borderRadius: 1, zIndex: 11, pointerEvents: 'auto' }} />
-                  {/* Top Center handle */}
-                  <div style={{ position: 'absolute', top: -4, left: '50%', transform: 'translateX(-50%)', width: 6, height: 6, background: cardBorder, border: '1px solid #fff', borderRadius: 1 }} />
-                  {/* Bottom Center handle */}
-                  <div style={{ position: 'absolute', bottom: -4, left: '50%', transform: 'translateX(-50%)', width: 6, height: 6, background: cardBorder, border: '1px solid #fff', borderRadius: 1 }} />
-                  {/* Left Center handle */}
-                  <div style={{ position: 'absolute', left: -4, top: '50%', transform: 'translateY(-50%)', width: 6, height: 6, background: cardBorder, border: '1px solid #fff', borderRadius: 1 }} />
-                  {/* Right Center handle */}
-                  <div style={{ position: 'absolute', right: -4, top: '50%', transform: 'translateY(-50%)', width: 6, height: 6, background: cardBorder, border: '1px solid #fff', borderRadius: 1 }} />
-                </>
-              )}
-
-              {/* Card header */}
+              {/* Group Label pill above top-left */}
               <div
-                onMouseDown={e => {
-                  e.stopPropagation();
-                  setSelectedCard(card.id);
-                  pushHistorySnapshot(); // Snapshot card position before moving
-                  
-                  // Compute all card IDs enclosed inside this frame card's box boundaries to translate them as well!
-                  const isFrameDrag = card.id.startsWith('frame');
-                  const enclosed = isFrameDrag 
-                    ? cards.filter(c => c.id !== card.id && c.x >= card.x && (c.x + c.w) <= (card.x + card.w) && c.y >= card.y && (c.y + c.h) <= (card.y + card.h)).map(c => c.id)
-                    : [];
-                  
-                  dragRef.current = {
-                    id: card.id,
-                    offsetX: e.clientX - pan.x - card.x * zoom,
-                    offsetY: e.clientY - pan.y - card.y * zoom,
-                    enclosedCardIds: enclosed,
-                  };
-                }}
                 style={{
+                  position: 'absolute',
+                  left: 0,
+                  top: -6,
+                  transform: 'translateY(-100%)',
                   display: 'flex',
                   alignItems: 'center',
-                  justifyContent: 'space-between',
-                  padding: isFrame ? '4px 6px' : '6px 8px',
-                  borderBottom: isFrame ? 'none' : '1px solid rgba(255,255,255,0.04)',
-                  cursor: 'grab',
-                  background: isFrame ? 'none' : 'rgba(0,0,0,0.12)',
-                  flexShrink: 0,
-                  borderRadius: isFrame ? '11px 11px 0 0' : '7px 7px 0 0',
-                  pointerEvents: 'auto', // Re-enable click actions for drag on Frame header
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, flex: 1 }}>
-                  <Grip size={11} style={{ color: textMuted, flexShrink: 0 }} />
-                  {isNote ? (
-                    <FileText size={11} style={{ color: colorIdx > 0 ? cardColor.border : '#8c7ae6', flexShrink: 0 }} />
-                  ) : isImage ? (
-                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke={colorIdx > 0 ? cardColor.border : '#0fbcf9'} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
-                      <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
-                      <circle cx="8.5" cy="8.5" r="1.5" />
-                      <polyline points="21 15 16 10 5 21" />
-                    </svg>
-                  ) : isFrame ? (
-                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke={colorIdx > 0 ? cardColor.border : '#e2b659'} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
-                      <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
-                      <line x1="9" y1="3" x2="9" y2="21" />
-                    </svg>
-                  ) : (
-                    <Type size={11} style={{ color: colorIdx > 0 ? cardColor.border : '#00a8ff', flexShrink: 0 }} />
-                  )}
-                  
-                  {isFrame ? (
-                    // Flat inline editable input for naming Frame Groups
-                    <input
-                      value={card.content || t('canvas.groupFrame')}
-                      onChange={e => updateCard(card.id, { content: e.target.value })}
-                      onMouseDown={e => e.stopPropagation()}
-                      placeholder={t('canvas.nameFrameGroup')}
-                      style={{
-                        background: 'none', border: 'none', outline: 'none',
-                        color: isSelected ? '#ffffff' : textSecondary, fontSize: 11.5, fontWeight: 600,
-                        width: '100%', fontFamily: 'inherit', padding: '2px 0',
-                      }}
-                    />
-                  ) : (
-                    <span style={{
-                      fontSize: 11, fontWeight: 500,
-                      color: isActive ? '#ffffff' : textSecondary,
-                      overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                    }}>
-                      {titleLine}
-                    </span>
-                  )}
-                </div>
-                
-                {/* Minimal top card corner details */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
-                  <div style={{
-                    width: 7, height: 7, borderRadius: '50%',
-                    background: colorIdx > 0 ? cardColor.border : 'rgba(255,255,255,0.12)',
-                  }} />
-                </div>
+                {editingCardId === card.id ? (
+                  <input
+                    type="text"
+                    value={card.label || ''}
+                    autoFocus
+                    onChange={(e) => updateCard(card.id, { label: e.target.value })}
+                    onBlur={() => setEditingCardId(null)}
+                    onKeyDown={(e) => e.key === 'Enter' && setEditingCardId(null)}
+                    style={{
+                      background: '#262626',
+                      border: `1px solid ${ACCENT_COLOR}`,
+                      borderRadius: 4,
+                      color: '#dadada',
+                      fontSize: 12,
+                      fontWeight: 600,
+                      padding: '2px 8px',
+                      outline: 'none',
+                    }}
+                  />
+                ) : (
+                  <span
+                    onDoubleClick={(e) => {
+                      if (isReadOnly) return;
+                      e.stopPropagation();
+                      setEditingCardId(card.id);
+                    }}
+                    style={{
+                      fontSize: 12,
+                      fontWeight: 500,
+                      color: col.isThemed ? '#1e1e1e' : '#ccc',
+                      backgroundColor: col.isThemed ? col.border : '#303030',
+                      padding: '2px 8px',
+                      borderRadius: 4,
+                      cursor: isReadOnly ? 'default' : 'text',
+                    }}
+                  >
+                    {card.label || 'Group'}
+                  </span>
+                )}
               </div>
 
-              {/* Card body content */}
-              {/* Frames do not render a content body; they let notes inside them show through */}
-              {!isFrame && (
-                <div style={{ padding: isImage ? 0 : '8px 10px', flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-                  {isNote ? (
-                    <div style={{
-                      fontSize: 11.5, color: textSecondary, lineHeight: 1.5,
-                      whiteSpace: 'pre-wrap', wordBreak: 'break-word', overflowY: 'auto',
-                      fontFamily: 'Inter, -apple-system, sans-serif',
-                      paddingRight: 4,
-                    }} className="canvas-card-scroll">
-                      {previewLines ? (
-                        previewLines.slice(0, 300) + (previewLines.length > 300 ? '...' : '')
-                      ) : (
-                        <span style={{ color: textMuted, fontStyle: 'italic' }}>{t('canvas.emptyNoteFile')}</span>
+              {isSelected && !isReadOnly && renderResizeHandles(card, handleResizeMouseDown)}
+            </div>
+          );
+        })}
+
+        {/* 2. CARDS LAYER */}
+        {contentCards.map((card) => {
+          const col = resolveColor(card.color, DEFAULT_BORDER);
+          const isSelected = selectedCardId === card.id;
+          const isHovered = hoveredCardId === card.id;
+          const isSnapTarget = connectionSnapTargetId === card.id;
+          const isEditing = editingCardId === card.id;
+
+          const activeBorderColor = isSnapTarget
+            ? ACCENT_COLOR
+            : isSelected
+            ? (col.isThemed ? col.border : ACCENT_COLOR)
+            : col.border;
+
+          return (
+            <div
+              key={card.id}
+              data-canvas-node="true"
+              onMouseEnter={() => setHoveredCardId(card.id)}
+              onMouseLeave={() => setHoveredCardId(null)}
+              onMouseDown={(e) => handleCardMouseDown(e, card)}
+              style={{
+                position: 'absolute',
+                left: card.x,
+                top: card.y,
+                width: card.w,
+                height: card.h,
+                backgroundColor: 'var(--bg-surface, #242424)',
+                border: `${isSelected || isSnapTarget ? 1.5 : 1}px solid ${activeBorderColor}`,
+                borderRadius: 8,
+                display: 'flex',
+                flexDirection: 'column',
+                zIndex: isSelected ? 30 : 20,
+                boxSizing: 'border-box',
+              }}
+            >
+              {/* External Label Above File/Link Cards */}
+              {(card.type === 'file' || card.type === 'link') && (
+                <div
+                  style={{
+                    position: 'absolute',
+                    left: 0,
+                    top: -4,
+                    transform: 'translateY(-100%)',
+                    maxWidth: '100%',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 5,
+                    fontSize: 12,
+                    color: isSelected ? '#bbb' : '#777',
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                  }}
+                >
+                  {card.type === 'file' ? (
+                    <>
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {(card.file || 'Untitled').replace(/\.md$/, '')}
+                      </span>
+                      {card.noteId && (isHovered || isSelected) && (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            dispatch({ type: 'OPEN_TAB', payload: card.noteId! });
+                            dispatch({ type: 'TOGGLE_CANVAS_VIEW' });
+                          }}
+                          title="Open note"
+                          style={{
+                            background: 'none',
+                            border: 'none',
+                            color: '#888',
+                            cursor: 'pointer',
+                            padding: 2,
+                            display: 'flex',
+                            alignItems: 'center',
+                          }}
+                        >
+                          <ExternalLink size={11} />
+                        </button>
                       )}
-                    </div>
-                  ) : isImage ? (
-                    <ImageCardBody 
-                      card={card} 
-                      zoom={zoom} 
-                      updateCard={updateCard} 
-                      pushHistorySnapshot={pushHistorySnapshot} 
-                    />
+                    </>
                   ) : (
-                    <textarea
-                      value={card.content || ''}
-                      onChange={e => updateCard(card.id, { content: e.target.value })}
-                      onMouseDown={e => e.stopPropagation()}
-                      placeholder={t('canvas.writeAnything')}
-                      style={{
-                        flex: 1, width: '100%', background: 'none', border: 'none', outline: 'none',
-                        color: textPrimary, fontSize: 12, resize: 'none',
-                        fontFamily: 'Inter, -apple-system, sans-serif',
-                        lineHeight: 1.5, minHeight: 60,
-                        padding: 0, margin: 0,
-                      }}
-                    />
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{card.url}</span>
                   )}
                 </div>
               )}
 
-              {/* Resizing node handle */}
+              {/* Card Body */}
               <div
-                onMouseDown={e => {
-                  e.stopPropagation(); e.preventDefault();
-                  pushHistorySnapshot(); // Snapshot card size before resizing
-                  resizeRef.current = { id: card.id, startX: e.clientX, startY: e.clientY, startW: card.w, startH: card.h };
-                }}
                 style={{
-                  position: 'absolute', bottom: 0, right: 0, width: 14, height: 14,
-                  cursor: 'nwse-resize', zIndex: 12, opacity: hoveredCard === card.id || isSelected ? 0.75 : 0,
-                  transition: 'opacity 0.15s ease', display: 'flex', alignItems: 'flex-end', justifyContent: 'flex-end', padding: 2,
-                  pointerEvents: 'auto', // Re-enable pointer events for Frame resize handle drag
+                  flex: 1,
+                  padding: '12px 14px',
+                  overflowY: 'auto',
+                  fontSize: 13,
+                  lineHeight: 1.55,
+                  color: 'var(--text, #dadada)',
+                  borderRadius: 7,
+                  backgroundColor: col.isThemed ? col.bg : 'transparent',
+                  userSelect: isEditing ? 'text' : 'none',
+                  cursor: isEditing ? 'text' : isReadOnly ? 'default' : 'grab',
                 }}
               >
-                <svg width={7} height={7} viewBox="0 0 10 10">
-                  <path d="M9 1L1 9M9 5L5 9" stroke={textMuted} strokeWidth="1.8" strokeLinecap="round" fill="none" />
-                </svg>
+                {card.type === 'link' ? (
+                  <a
+                    href={card.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{
+                      color: ACCENT_COLOR,
+                      textDecoration: 'underline',
+                      fontWeight: 500,
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      wordBreak: 'break-all',
+                    }}
+                  >
+                    <ExternalLink size={12} /> {card.url}
+                  </a>
+                ) : isEditing ? (
+                  <textarea
+                    value={card.content || ''}
+                    autoFocus
+                    placeholder="Type here..."
+                    onChange={(e) => updateCard(card.id, { content: e.target.value })}
+                    onBlur={() => setEditingCardId(null)}
+                    style={{
+                      width: '100%',
+                      height: '100%',
+                      background: 'transparent',
+                      border: 'none',
+                      outline: 'none',
+                      color: 'var(--text, #dadada)',
+                      fontSize: 13,
+                      fontFamily: 'inherit',
+                      resize: 'none',
+                      lineHeight: 1.55,
+                    }}
+                  />
+                ) : (
+                  <div
+                    onDoubleClick={() => !isReadOnly && card.type === 'text' && setEditingCardId(card.id)}
+                    className="prose prose-invert max-w-none"
+                    style={{ fontSize: 13, minHeight: '100%' }}
+                  >
+                    {card.type === 'file' && (
+                      <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--text, #e6e6e6)', marginBottom: 6 }}>
+                        {(card.file || 'Untitled').replace(/\.md$/, '')}
+                      </div>
+                    )}
+                    <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                      {card.content || ''}
+                    </ReactMarkdown>
+                  </div>
+                )}
               </div>
+
+              {/* 4 Connection Ports (Shown on Hover or Selection) */}
+              {!isReadOnly &&
+                (isHovered || isSelected) &&
+                (['top', 'right', 'bottom', 'left'] as CanvasSide[]).map((side) => (
+                  <div
+                    key={side}
+                    data-connection-port="true"
+                    onMouseDown={(e) => handlePortMouseDown(e, card.id, side)}
+                    style={{
+                      position: 'absolute',
+                      ...getPortStyle(side),
+                      width: 12,
+                      height: 12,
+                      borderRadius: '50%',
+                      backgroundColor: ACCENT_COLOR,
+                      border: `2px solid ${DEFAULT_BORDER}`,
+                      cursor: 'crosshair',
+                      zIndex: 35,
+                      transform: 'translate(-50%, -50%)',
+                    }}
+                  />
+                ))}
+
+              {isSelected && !isReadOnly && renderResizeHandles(card, handleResizeMouseDown)}
             </div>
           );
         })}
       </div>
 
-      {/* Connection paths layer */}
-      <svg
-        style={{
-          position: 'absolute', inset: 0, width: '100%', height: '100%',
-          pointerEvents: 'none', overflow: 'visible', zIndex: 2,
-        }}
-      >
-        <defs>
-          {CONN_COLORS.map(color => (
-            <marker
-              key={`arrow-${color}`}
-              id={`arrow-${color.replace('#', '')}`}
-              viewBox="0 0 10 10"
-              refX="1"
-              refY="5"
-              markerWidth={6.5}
-              markerHeight={6.5}
-              orient="auto-start-reverse"
+      {/* =====================================================================
+          SELECTED NODE FLOATING ACTION BAR (Positioned directly above node)
+          ===================================================================== */}
+      {selectedCard && selectedNodeToolbarPos && !isReadOnly && (
+        <div
+          data-interactive="true"
+          style={{
+            position: 'absolute',
+            top: selectedNodeToolbarPos.top,
+            left: selectedNodeToolbarPos.left,
+            transform: 'translate(-50%, -100%)',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 2,
+            background: 'var(--bg-elevated, #262626)',
+            padding: '3px 5px',
+            borderRadius: 6,
+            border: '1px solid var(--border, #3c3c3c)',
+            boxShadow: '0 4px 12px rgba(0, 0, 0, 0.35)',
+            zIndex: 70,
+          }}
+        >
+          <button
+            onClick={() => deleteCard(selectedCard.id)}
+            title="Delete (Del)"
+            style={nodeToolbarBtnStyle}
+          >
+            <Trash2 size={14} />
+          </button>
+
+          {/* Color Palette Popover Trigger */}
+          <div style={{ position: 'relative' }}>
+            <button
+              onClick={() => setShowColorPicker((v) => !v)}
+              title="Set color"
+              style={{
+                ...nodeToolbarBtnStyle,
+                color: selectedCard.color && CANVAS_COLORS[selectedCard.color]
+                  ? CANVAS_COLORS[selectedCard.color].border
+                  : '#999',
+              }}
             >
-              <path d="M 0 1.5 L 8 5 L 0 8.5 Z" fill={color} fillOpacity={0.9} />
-            </marker>
-          ))}
-          <marker
-            id="arrow-drag-preview"
-            viewBox="0 0 10 10"
-            refX="1"
-            refY="5"
-            markerWidth={6.5}
-            markerHeight={6.5}
-            orient="auto-start-reverse"
-          >
-            <path d="M 0 1.5 L 8 5 L 0 8.5 Z" fill={accentColor} fillOpacity={0.8} />
-          </marker>
-        </defs>
-        <g transform={`translate(${pan.x}, ${pan.y}) scale(${zoom})`}>
-          {renderConnections()}
-          {/* Connection Drag Preview Path */}
-          {connDrag && (() => {
-            const fromCard = findCard(connDrag.fromCard);
-            if (!fromCard) return null;
-            const p1 = getSidePt(fromCard, connDrag.fromSide);
-            const p2 = { x: connDrag.mx, y: connDrag.my };
-            return (
-              <path
-                d={smartBezier(p1, connDrag.fromSide, p2, connDrag.toSide)}
-                stroke={accentColor}
-                strokeWidth={1.8 / zoom}
-                strokeDasharray={`${6 / zoom} ${3 / zoom}`}
-                fill="none"
-                strokeOpacity={0.8}
-                markerEnd={showArrows ? 'url(#arrow-drag-preview)' : undefined}
-                style={{ pointerEvents: 'none' }}
-              />
-            );
-          })()}
-        </g>
-      </svg>
+              <Palette size={14} />
+            </button>
 
-      {/* Custom right-click context menu for connection lines */}
-      {lineContextMenu && (
-        <div
-          style={{
-            position: 'fixed',
-            left: lineContextMenu.x,
-            top: lineContextMenu.y,
-            background: '#1c1c1e',
-            border: '1px solid #2e2e31',
-            borderRadius: 6,
-            boxShadow: '0 12px 36px rgba(0,0,0,0.6)',
-            padding: '4px 0',
-            width: 170,
-            zIndex: 200,
-          }}
-          onClick={(e) => e.stopPropagation()}
-        >
-          {/* Option 1: Delete Line */}
-          <button
-            onClick={() => {
-              deleteConnection(lineContextMenu.connId);
-              setLineContextMenu(null);
-            }}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-              width: '100%',
-              background: 'none',
-              border: 'none',
-              color: '#ff5f5f',
-              padding: '7px 12px',
-              fontSize: 12,
-              fontWeight: 500,
-              cursor: 'pointer',
-              textAlign: 'left',
-              fontFamily: 'inherit',
-            }}
-            onMouseEnter={e => e.currentTarget.style.background = 'rgba(255,95,95,0.1)'}
-            onMouseLeave={e => e.currentTarget.style.background = 'none'}
-          >
-            <Trash2 size={12} />
-            <span>{t('canvas.deleteConnection')}</span>
-          </button>
-
-          <div style={{ height: 1, background: '#2e2e31', margin: '4px 0' }} />
-
-          {/* Option 2: Change Line Color Grid */}
-          <div style={{ padding: '6px 12px' }}>
-            <span style={{ fontSize: 10.5, color: textSecondary, fontWeight: 500, display: 'block', marginBottom: 6 }}>{t('canvas.changeColor')}</span>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 5 }}>
-              {CONN_COLORS.map(color => (
-                <button
-                  key={color}
-                  onClick={() => {
-                    pushHistorySnapshot();
-                    setConnections(prev => prev.map(c => c.id === lineContextMenu.connId ? { ...c, color } : c));
-                    setLineContextMenu(null);
-                  }}
-                  title={t('canvas.changeColorTo', { color })}
-                  style={{
-                    width: 18,
-                    height: 18,
-                    borderRadius: '50%',
-                    background: color,
-                    border: '1px solid rgba(255,255,255,0.08)',
-                    cursor: 'pointer',
-                    padding: 0,
-                    boxShadow: '0 1px 3px rgba(0,0,0,0.4)',
-                    transition: 'transform 0.1s ease',
-                  }}
-                  onMouseEnter={e => e.currentTarget.style.transform = 'scale(1.2)'}
-                  onMouseLeave={e => e.currentTarget.style.transform = 'scale(1)'}
-                />
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Custom right-click context menu for note, text, and PNG cards */}
-      {cardContextMenu && (
-        <div
-          style={{
-            position: 'fixed',
-            left: cardContextMenu.x,
-            top: cardContextMenu.y,
-            background: '#1c1c1e',
-            border: '1px solid #2e2e31',
-            borderRadius: 6,
-            boxShadow: '0 12px 36px rgba(0,0,0,0.6)',
-            padding: '4px 0',
-            width: 175,
-            zIndex: 200,
-          }}
-          onClick={(e) => e.stopPropagation()}
-        >
-          {/* Option 1: Remove Card */}
-          <button
-            onClick={() => {
-              deleteCard(cardContextMenu.cardId);
-              setCardContextMenu(null);
-            }}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-              width: '100%',
-              background: 'none',
-              border: 'none',
-              color: '#ff5f5f',
-              padding: '7px 12px',
-              fontSize: 12,
-              fontWeight: 500,
-              cursor: 'pointer',
-              textAlign: 'left',
-              fontFamily: 'inherit',
-            }}
-            onMouseEnter={e => e.currentTarget.style.background = 'rgba(255,95,95,0.1)'}
-            onMouseLeave={e => e.currentTarget.style.background = 'none'}
-          >
-            <Trash2 size={12} />
-            <span>{t('canvas.deleteCard')}</span>
-          </button>
-
-          <div style={{ height: 1, background: '#2e2e31', margin: '4px 0' }} />
-
-          {/* Option 2: Change Card Outline Color Preset */}
-          <div style={{ padding: '6px 12px' }}>
-            <span style={{ fontSize: 10.5, color: textSecondary, fontWeight: 500, display: 'block', marginBottom: 6 }}>{t('canvas.changeCardColor')}</span>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 5 }}>
-              {CARD_COLORS.map((col, idx) => (
-                <button
-                  key={col.label}
-                  onClick={() => {
-                    pushHistorySnapshot();
-                    setCardColors(prev => ({ ...prev, [cardContextMenu.cardId]: idx }));
-                    setCardContextMenu(null);
-                  }}
-                  title={`Card color: ${col.label}`}
-                  style={{
-                    width: 20,
-                    height: 20,
-                    borderRadius: '50%',
-                    background: idx === 0 ? 'rgba(255,255,255,0.15)' : col.border,
-                    border: cardColors[cardContextMenu.cardId] === idx ? '2px solid #ffffff' : '1px solid rgba(255,255,255,0.08)',
-                    cursor: 'pointer',
-                    padding: 0,
-                    boxShadow: '0 1px 3px rgba(0,0,0,0.4)',
-                    transition: 'transform 0.1s ease',
-                  }}
-                  onMouseEnter={e => e.currentTarget.style.transform = 'scale(1.2)'}
-                  onMouseLeave={e => e.currentTarget.style.transform = 'scale(1)'}
-                />
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Top header actions panel */}
-      <div
-        className="flex items-center justify-between"
-        style={{
-          position: 'absolute', top: 0, left: 0, right: 0, padding: '10px 16px',
-          background: 'rgba(15,15,17,0.85)', borderBottom: `1px solid #1c1c1f`,
-          backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)', zIndex: 30,
-        }}
-      >
-        <div className="flex items-center gap-3">
-          <FlintLogo size={14} />
-          <span style={{ fontSize: 13, fontWeight: 600, color: textPrimary, letterSpacing: '0.2px' }}>{t('canvas.title')}</span>
-          <span style={{
-            fontSize: 10.5, color: textSecondary, background: 'rgba(255,255,255,0.03)',
-            padding: '2px 8px', borderRadius: 4, border: `1px solid #232326`,
-          }}>
-            {t('canvas.nodesAndLinks', { nodes: filteredCards.length, edges: wikilinkEdges.length + connections.length })}
-          </span>
-        </div>
-
-        <div className="flex items-center gap-4">
-          {/* Search/Filter Box */}
-          <div className="flex items-center gap-2" style={{
-            padding: '5px 10px', background: 'rgba(255,255,255,0.025)',
-            border: `1px solid #232326`, borderRadius: 6,
-          }}>
-            <Search size={12} style={{ color: textMuted }} />
-            <input
-              value={query}
-              onChange={e => setQuery(e.target.value)}
-              placeholder={t('canvas.filterCanvas')}
-              style={{ background: 'none', border: 'none', outline: 'none', color: textPrimary, fontSize: 12, width: 140, fontFamily: 'inherit' }}
-            />
-            {query && (
-              <button
-                onClick={() => setQuery('')}
-                style={{ background: 'none', border: 'none', color: textMuted, cursor: 'pointer', padding: 0, display: 'flex' }}
-                onMouseEnter={e => e.currentTarget.style.color = textPrimary}
-                onMouseLeave={e => e.currentTarget.style.color = textMuted}
+            {showColorPicker && (
+              <div
+                style={{
+                  position: 'absolute',
+                  top: '100%',
+                  left: '50%',
+                  transform: 'translateX(-50%)',
+                  marginTop: 6,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  background: 'var(--bg-elevated, #262626)',
+                  border: '1px solid var(--border, #3c3c3c)',
+                  borderRadius: 6,
+                  padding: '6px 8px',
+                  boxShadow: '0 6px 16px rgba(0,0,0,0.45)',
+                  zIndex: 90,
+                }}
               >
-                <X size={12} />
-              </button>
+                <button
+                  onClick={() => {
+                    updateCard(selectedCard.id, { color: undefined }, true);
+                    setShowColorPicker(false);
+                  }}
+                  title="Default"
+                  style={{
+                    width: 16,
+                    height: 16,
+                    borderRadius: '50%',
+                    backgroundColor: '#3c3c3c',
+                    border: !selectedCard.color ? '2px solid #dadada' : 'none',
+                    cursor: 'pointer',
+                  }}
+                />
+                {Object.entries(CANVAS_COLORS).map(([key, col]) => (
+                  <button
+                    key={key}
+                    onClick={() => {
+                      updateCard(selectedCard.id, { color: key }, true);
+                      setShowColorPicker(false);
+                    }}
+                    title={col.label}
+                    style={{
+                      width: 16,
+                      height: 16,
+                      borderRadius: '50%',
+                      backgroundColor: col.border,
+                      border: selectedCard.color === key ? '2px solid #dadada' : 'none',
+                      cursor: 'pointer',
+                    }}
+                  />
+                ))}
+              </div>
             )}
           </div>
 
           <button
-            onClick={() => dispatch({ type: 'TOGGLE_CANVAS_VIEW' })}
-            style={{ background: 'none', border: 'none', color: textSecondary, cursor: 'pointer', display: 'flex', padding: 5, borderRadius: 4, transition: 'background-color 0.15s' }}
-            onMouseEnter={e => { e.currentTarget.style.color = '#ffffff'; e.currentTarget.style.background = 'rgba(255,255,255,0.05)'; }}
-            onMouseLeave={e => { e.currentTarget.style.color = textSecondary; e.currentTarget.style.background = 'none'; }}
+            onClick={() => zoomToRect(selectedCard.x, selectedCard.y, selectedCard.w, selectedCard.h, 1.4)}
+            title="Zoom to selection"
+            style={nodeToolbarBtnStyle}
           >
-            <X size={15} />
+            <Scan size={14} />
+          </button>
+
+          {(selectedCard.type === 'text' || selectedCard.type === 'group') && (
+            <button
+              onClick={() => setEditingCardId(editingCardId === selectedCard.id ? null : selectedCard.id)}
+              title={editingCardId === selectedCard.id ? 'Done editing' : 'Edit'}
+              style={{
+                ...nodeToolbarBtnStyle,
+                color: editingCardId === selectedCard.id ? ACCENT_COLOR : '#999',
+              }}
+            >
+              {editingCardId === selectedCard.id ? <Eye size={14} /> : <Edit3 size={14} />}
+            </button>
+          )}
+
+          <button
+            onClick={() => duplicateCard(selectedCard)}
+            title="Duplicate (Ctrl+D)"
+            style={nodeToolbarBtnStyle}
+          >
+            <Copy size={14} />
           </button>
         </div>
-      </div>
+      )}
 
-      {/* Bottom center floating toolbar */}
-      <div
-        style={{
-          position: 'absolute',
-          bottom: 24,
-          left: '50%',
-          transform: 'translateX(-50%)',
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          gap: 12,
-          zIndex: 30,
-        }}
-      >
-        {/* Note Adding Search Dropdown Panel (Mounts above button) */}
-        {notePickerOpen && (
-          <div
-            style={{
-              width: 320,
-              background: '#1d1d20',
-              border: '1px solid #333336',
-              borderRadius: 8,
-              boxShadow: '0 12px 36px rgba(0,0,0,0.6)',
-              padding: 10,
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 8,
-              maxHeight: 280,
-              overflowY: 'auto',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'rgba(0,0,0,0.15)', border: '1px solid #2e2e31', borderRadius: 4, padding: '4px 8px' }}>
-              <Search size={12} style={{ color: textMuted }} />
-              <input
-                autoFocus
-                placeholder={t('canvas.searchNoteFromVault')}
-                value={noteSearch}
-                onChange={e => setNoteSearch(e.target.value)}
-                style={{ background: 'none', border: 'none', outline: 'none', color: textPrimary, fontSize: 11.5, width: '100%' }}
-              />
-            </div>
-            
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 1, overflowY: 'auto', maxHeight: 200 }} className="canvas-card-scroll">
-              {filteredNotes.length === 0 ? (
-                <div style={{ color: textMuted, fontSize: 11, textAlign: 'center', padding: 12, fontStyle: 'italic' }}>{t('canvas.noNotesFound')}</div>
-              ) : (
-                filteredNotes.map(note => (
-                  <button
-                    key={note.id}
-                    onClick={() => addNoteCard(note.id)}
-                    style={{
-                      textAlign: 'left',
-                      background: 'none',
-                      border: 'none',
-                      borderRadius: 4,
-                      padding: '6px 8px',
-                      fontSize: 11.5,
-                      color: textSecondary,
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 6,
-                      width: '100%',
-                    }}
-                    onMouseEnter={e => { e.currentTarget.style.background = 'rgba(127,109,242,0.15)'; e.currentTarget.style.color = '#ffffff'; }}
-                    onMouseLeave={e => { e.currentTarget.style.background = 'none'; e.currentTarget.style.color = textSecondary; }}
-                  >
-                    <FileText size={11} style={{ color: textMuted }} />
-                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>{note.title}</span>
-                  </button>
-                ))
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* The main floating control pill */}
+      {/* SELECTED EDGE CONTEXT TOOLBAR */}
+      {selectedEdgeId && !isReadOnly && (
         <div
+          data-interactive="true"
           style={{
+            position: 'absolute',
+            top: 16,
+            left: '50%',
+            transform: 'translateX(-50%)',
             display: 'flex',
             alignItems: 'center',
-            gap: 6,
-            background: 'rgba(29, 29, 32, 0.9)',
-            border: '1px solid rgba(255, 255, 255, 0.08)',
-            borderRadius: 9999,
-            padding: '5px 12px',
-            boxShadow: '0 10px 30px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.05)',
-            backdropFilter: 'blur(20px)',
-            WebkitBackdropFilter: 'blur(20px)',
+            gap: 8,
+            background: '#262626',
+            padding: '5px 10px',
+            borderRadius: 6,
+            border: '1px solid #3c3c3c',
+            boxShadow: '0 4px 12px rgba(0, 0, 0, 0.35)',
+            zIndex: 70,
           }}
         >
-          {/* Add Text Card Button */}
-          <button
-            onClick={addTextCard}
-            title={t('canvas.createTextCard')}
-            style={{
-              background: 'none', border: 'none', color: textSecondary,
-              cursor: 'pointer', padding: '6px 12px', borderRadius: 9999, fontSize: 11.5,
-              fontWeight: 500, display: 'flex', alignItems: 'center', gap: 6,
-              transition: 'background-color 0.15s, color 0.15s',
-            }}
-            onMouseEnter={e => { e.currentTarget.style.color = '#ffffff'; e.currentTarget.style.background = 'rgba(255,255,255,0.06)'; }}
-            onMouseLeave={e => { e.currentTarget.style.color = textSecondary; e.currentTarget.style.background = 'none'; }}
-          >
-            <Type size={12} />
-            <span>{t('canvas.addCard')}</span>
-          </button>
-
-          <div style={{ height: 16, width: 1, background: 'rgba(255,255,255,0.08)' }} />
-
-          {/* Add Note Card Button */}
-          <button
-            onClick={() => { setNotePickerOpen(!notePickerOpen); setNoteSearch(''); }}
-            title={t('canvas.addExistingNote')}
-            style={{
-              background: 'none', border: 'none', color: textSecondary,
-              cursor: 'pointer', padding: '6px 12px', borderRadius: 9999, fontSize: 11.5,
-              fontWeight: 500, display: 'flex', alignItems: 'center', gap: 6,
-              transition: 'background-color 0.15s, color 0.15s',
-            }}
-            onMouseEnter={e => { e.currentTarget.style.color = '#ffffff'; e.currentTarget.style.background = 'rgba(255,255,255,0.06)'; }}
-            onMouseLeave={e => { e.currentTarget.style.color = textSecondary; e.currentTarget.style.background = 'none'; }}
-          >
-            <FileText size={12} />
-            <span>{t('canvas.addNote')}</span>
-          </button>
-
-          <div style={{ height: 16, width: 1, background: 'rgba(255,255,255,0.08)' }} />
-
-          {/* Add PNG Image Card Button (Added near Note as requested!) */}
-          <button
-            onClick={addImageCard}
-            title={t('canvas.addImageCard')}
-            style={{
-              background: 'none', border: 'none', color: textSecondary,
-              cursor: 'pointer', padding: '6px 12px', borderRadius: 9999, fontSize: 11.5,
-              fontWeight: 500, display: 'flex', alignItems: 'center', gap: 6,
-              transition: 'background-color 0.15s, color 0.15s',
-            }}
-            onMouseEnter={e => { e.currentTarget.style.color = '#ffffff'; e.currentTarget.style.background = 'rgba(255,255,255,0.06)'; }}
-            onMouseLeave={e => { e.currentTarget.style.color = textSecondary; e.currentTarget.style.background = 'none'; }}
-          >
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-              <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
-              <circle cx="8.5" cy="8.5" r="1.5" />
-              <polyline points="21 15 16 10 5 21" />
-            </svg>
-            <span>{t('canvas.addPng')}</span>
-          </button>
-
-          <div style={{ height: 16, width: 1, background: 'rgba(255,255,255,0.08)' }} />
-
-          {/* Active drawing line color picker */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '0 8px' }}>
-            <span style={{ fontSize: 10, color: textMuted, marginRight: 2 }}>{t('canvas.line')}</span>
-            {CONN_COLORS.slice(0, 5).map(color => (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 5, paddingRight: 8, borderRight: '1px solid #3c3c3c' }}>
+            <button
+              onClick={() => {
+                const snapBefore = currentSnapshot();
+                const next = connectionsRef.current.map((c) => (c.id === selectedEdgeId ? { ...c, color: undefined } : c));
+                setConnections(next);
+                persistCanvas(cardsRef.current, next, snapBefore);
+              }}
+              title="Default color"
+              style={{
+                width: 14,
+                height: 14,
+                borderRadius: '50%',
+                backgroundColor: DEFAULT_EDGE_COLOR,
+                border: 'none',
+                cursor: 'pointer',
+              }}
+            />
+            {Object.entries(CANVAS_COLORS).map(([key, col]) => (
               <button
-                key={color}
-                onClick={() => setSelectedConnColor(color)}
-                title={t('canvas.lineColorTo', { color })}
-                style={{
-                  width: 12, height: 12, borderRadius: '50%',
-                  background: color, border: selectedConnColor === color ? '1.5px solid #fff' : '1px solid rgba(255,255,255,0.1)',
-                  padding: 0, cursor: 'pointer', transition: 'transform 0.1s ease',
+                key={key}
+                onClick={() => {
+                  const snapBefore = currentSnapshot();
+                  const next = connectionsRef.current.map((c) => (c.id === selectedEdgeId ? { ...c, color: key } : c));
+                  setConnections(next);
+                  persistCanvas(cardsRef.current, next, snapBefore);
                 }}
-                onMouseEnter={e => e.currentTarget.style.transform = 'scale(1.2)'}
-                onMouseLeave={e => e.currentTarget.style.transform = 'scale(1)'}
+                title={col.label}
+                style={{
+                  width: 14,
+                  height: 14,
+                  borderRadius: '50%',
+                  backgroundColor: col.border,
+                  border: 'none',
+                  cursor: 'pointer',
+                }}
               />
             ))}
           </div>
 
-          <div style={{ height: 16, width: 1, background: 'rgba(255,255,255,0.08)' }} />
-
-          {/* Dynamic Arrow Toggle Checkbox */}
-          <label style={{
-            display: 'flex', alignItems: 'center', gap: 5, fontSize: 11,
-            color: textSecondary, cursor: 'pointer', padding: '0 8px', userSelect: 'none',
-          }}>
-            <input
-              type="checkbox"
-              checked={showArrows}
-              onChange={e => setShowArrows(e.target.checked)}
-              style={{
-                cursor: 'pointer', accentColor: '#7f6df2', width: 12, height: 12,
-              }}
-            />
-            <span>{t('canvas.arrows')}</span>
-          </label>
-
-          <div style={{ height: 16, width: 1, background: 'rgba(255,255,255,0.08)' }} />
-
-          {/* Clear Canvas Action */}
           <button
-            onClick={resetLayout}
-            title={t('canvas.resetCanvas')}
-            style={{
-              background: 'none', border: 'none', color: '#ff5f5f',
-              cursor: 'pointer', padding: '6px 10px', borderRadius: 9999,
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              transition: 'background-color 0.15s',
+            onClick={() => {
+              const currentConn = connectionsRef.current.find((c) => c.id === selectedEdgeId);
+              const label = prompt('Enter edge label:', currentConn?.label || '');
+              if (label !== null) {
+                const snapBefore = currentSnapshot();
+                const next = connectionsRef.current.map((c) => (c.id === selectedEdgeId ? { ...c, label } : c));
+                setConnections(next);
+                persistCanvas(cardsRef.current, next, snapBefore);
+              }
             }}
-            onMouseEnter={e => e.currentTarget.style.background = 'rgba(255,95,95,0.15)'}
-            onMouseLeave={e => e.currentTarget.style.background = 'none'}
+            style={{
+              background: 'rgba(255,255,255,0.06)',
+              border: 'none',
+              color: '#dadada',
+              fontSize: 12,
+              padding: '3px 8px',
+              borderRadius: 4,
+              cursor: 'pointer',
+            }}
           >
-            <RotateCcw size={12} />
+            Edit Label
+          </button>
+
+          <button
+            onClick={() => {
+              const snapBefore = currentSnapshot();
+              const next = connectionsRef.current.filter((c) => c.id !== selectedEdgeId);
+              setConnections(next);
+              setSelectedEdgeId(null);
+              persistCanvas(cardsRef.current, next, snapBefore);
+            }}
+            title="Delete Connection"
+            style={{
+              background: 'none',
+              border: 'none',
+              color: '#fb464c',
+              cursor: 'pointer',
+              padding: 4,
+              borderRadius: 4,
+            }}
+          >
+            <Trash2 size={14} />
           </button>
         </div>
-      </div>
+      )}
 
-      {/* Bottom right floating zoom panel */}
-      <div
-        style={{
-          position: 'absolute',
-          bottom: 24,
-          right: 24,
-          display: 'flex',
-          alignItems: 'center',
-          gap: 2,
-          background: 'rgba(29, 29, 32, 0.9)',
-          border: '1px solid rgba(255, 255, 255, 0.08)',
-          borderRadius: 8,
-          padding: '4px 6px',
-          boxShadow: '0 10px 30px rgba(0,0,0,0.5)',
-          backdropFilter: 'blur(20px)',
-          WebkitBackdropFilter: 'blur(20px)',
-          zIndex: 30,
-        }}
-      >
-        {/* Zoom Out */}
-        <button
-          onClick={zoomOut}
-          title={t('canvas.zoomOut')}
+      {/* =====================================================================
+          FLOATING BOTTOM CARD MENU (Icon-Only Minimal Dock)
+          ===================================================================== */}
+      {!isReadOnly && (
+        <div
+          data-interactive="true"
           style={{
-            background: 'none', border: 'none', color: textSecondary,
-            cursor: 'pointer', width: 24, height: 24, borderRadius: 4,
-            display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 14,
-            transition: 'background-color 0.15s, color 0.15s',
+            position: 'absolute',
+            bottom: 14,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            display: 'flex',
+            alignItems: 'stretch',
+            background: 'var(--bg-elevated, #262626)',
+            borderRadius: 6,
+            border: '1px solid var(--border, #3c3c3c)',
+            boxShadow: '0 4px 12px rgba(0, 0, 0, 0.35)',
+            zIndex: 60,
           }}
-          onMouseEnter={e => { e.currentTarget.style.color = '#ffffff'; e.currentTarget.style.background = 'rgba(255,255,255,0.06)'; }}
-          onMouseLeave={e => { e.currentTarget.style.color = textSecondary; e.currentTarget.style.background = 'none'; }}
         >
-          -
-        </button>
+          <button onClick={() => addTextCard()} title="Add card" style={dockIconBtnStyle}>
+            <StickyNote size={18} />
+          </button>
 
-        {/* Zoom level label */}
-        <span style={{
-          fontSize: 10.5, fontWeight: 600, color: textSecondary,
-          fontVariantNumeric: 'tabular-nums', width: 42, textAlign: 'center',
-        }}>
-          {Math.round(zoom * 100)}%
-        </span>
+          <button onClick={() => setShowNotePicker(true)} title="Add note from vault" style={dockIconBtnStyle}>
+            <FileText size={18} />
+          </button>
 
-        {/* Zoom In */}
-        <button
-          onClick={zoomIn}
-          title={t('canvas.zoomIn')}
+          <button onClick={() => addGroupCard()} title="Add group" style={dockIconBtnStyle}>
+            <Square size={18} />
+          </button>
+
+          <button onClick={() => setShowLinkModal(true)} title="Add web page" style={dockIconBtnStyle}>
+            <Link2 size={18} />
+          </button>
+
+          <div style={{ width: 1, backgroundColor: '#3c3c3c' }} />
+
+          <button onClick={() => fileInputRef.current?.click()} title="Import .canvas file" style={dockIconBtnStyle}>
+            <Upload size={17} />
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".canvas,.json"
+            onChange={handleImportFile}
+            style={{ display: 'none' }}
+          />
+
+          <button onClick={exportToCanvasFile} title="Export .canvas file" style={dockIconBtnStyle}>
+            <Download size={17} />
+          </button>
+        </div>
+      )}
+
+      {/* RIGHT-CLICK CONTEXT MENU */}
+      {contextMenu && (
+        <div
+          data-interactive="true"
           style={{
-            background: 'none', border: 'none', color: textSecondary,
-            cursor: 'pointer', width: 24, height: 24, borderRadius: 4,
-            display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 14,
-            transition: 'background-color 0.15s, color 0.15s',
+            position: 'fixed',
+            left: contextMenu.x,
+            top: contextMenu.y,
+            background: 'var(--bg-elevated, #262626)',
+            border: '1px solid var(--border, #3c3c3c)',
+            borderRadius: 6,
+            boxShadow: '0 8px 24px rgba(0, 0, 0, 0.5)',
+            padding: 4,
+            zIndex: 120,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 2,
+            minWidth: 180,
           }}
-          onMouseEnter={e => { e.currentTarget.style.color = '#ffffff'; e.currentTarget.style.background = 'rgba(255,255,255,0.06)'; }}
-          onMouseLeave={e => { e.currentTarget.style.color = textSecondary; e.currentTarget.style.background = 'none'; }}
         >
-          +
-        </button>
+          {!isReadOnly && (
+            <>
+              <button
+                onClick={() => {
+                  addTextCard({ x: contextMenu.worldX, y: contextMenu.worldY });
+                  setContextMenu(null);
+                }}
+                style={contextMenuItemStyle}
+              >
+                <StickyNote size={14} /> Add card
+              </button>
+              <button
+                onClick={() => {
+                  setShowNotePicker(true);
+                  setContextMenu(null);
+                }}
+                style={contextMenuItemStyle}
+              >
+                <FileText size={14} /> Add note from vault
+              </button>
+              <button
+                onClick={() => {
+                  addGroupCard({ x: contextMenu.worldX, y: contextMenu.worldY });
+                  setContextMenu(null);
+                }}
+                style={contextMenuItemStyle}
+              >
+                <Square size={14} /> Add group
+              </button>
+              <button
+                onClick={() => {
+                  setShowLinkModal(true);
+                  setContextMenu(null);
+                }}
+                style={contextMenuItemStyle}
+              >
+                <Link2 size={14} /> Add web page
+              </button>
+              <div style={{ height: 1, backgroundColor: '#3c3c3c', margin: '4px 0' }} />
+            </>
+          )}
+          <button
+            onClick={() => {
+              fitToContent();
+              setContextMenu(null);
+            }}
+            style={contextMenuItemStyle}
+          >
+            <Maximize2 size={14} /> Zoom to fit
+          </button>
+          <button
+            onClick={() => {
+              resetView();
+              setContextMenu(null);
+            }}
+            style={contextMenuItemStyle}
+          >
+            <RotateCcw size={14} /> Reset zoom
+          </button>
+        </div>
+      )}
 
-        <div style={{ height: 14, width: 1, background: 'rgba(255,255,255,0.08)', margin: '0 3px' }} />
-
-        {/* Centering view / reset zoom */}
-        <button
-          onClick={resetZoom}
-          title={t('canvas.resetZoom')}
+      {/* NOTE PICKER MODAL */}
+      {showNotePicker && (
+        <div
+          onClick={() => setShowNotePicker(false)}
           style={{
-            background: 'none', border: 'none', color: textSecondary,
-            cursor: 'pointer', width: 24, height: 24, borderRadius: 4,
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            transition: 'background-color 0.15s, color 0.15s',
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(0,0,0,0.55)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 100,
           }}
-          onMouseEnter={e => { e.currentTarget.style.color = '#ffffff'; e.currentTarget.style.background = 'rgba(255,255,255,0.06)'; }}
-          onMouseLeave={e => { e.currentTarget.style.color = textSecondary; e.currentTarget.style.background = 'none'; }}
         >
-          <RotateCcw size={11} />
-        </button>
-      </div>
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: 440,
+              maxHeight: 500,
+              backgroundColor: '#202020',
+              borderRadius: 8,
+              border: '1px solid #3c3c3c',
+              boxShadow: '0 16px 40px rgba(0,0,0,0.6)',
+              overflow: 'hidden',
+              display: 'flex',
+              flexDirection: 'column',
+            }}
+          >
+            <div style={{ padding: '12px 16px', borderBottom: '1px solid #303030', display: 'flex', gap: 10, alignItems: 'center' }}>
+              <Search size={16} color="#888" />
+              <input
+                type="text"
+                placeholder="Search notes to add to canvas..."
+                autoFocus
+                value={noteSearch}
+                onChange={(e) => setNoteSearch(e.target.value)}
+                style={{
+                  width: '100%',
+                  background: 'none',
+                  border: 'none',
+                  outline: 'none',
+                  color: '#dadada',
+                  fontSize: 14,
+                }}
+              />
+            </div>
+            <div style={{ flex: 1, overflowY: 'auto', padding: 6 }}>
+              {filteredNotes.length === 0 ? (
+                <div style={{ padding: 24, textAlign: 'center', color: '#777', fontSize: 13 }}>
+                  No matching notes in vault.
+                </div>
+              ) : (
+                filteredNotes.map((note) => (
+                  <div
+                    key={note.id}
+                    onClick={() => addNoteCard(note.id)}
+                    style={{
+                      padding: '10px 14px',
+                      borderRadius: 6,
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 10,
+                      color: '#dadada',
+                    }}
+                    onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'rgba(255,255,255,0.06)')}
+                    onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+                  >
+                    <FileText size={15} color="#888" />
+                    <div>
+                      <div style={{ fontSize: 13, fontWeight: 600, color: '#dadada' }}>{note.title}</div>
+                      <div style={{ fontSize: 11, color: '#777', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 360 }}>
+                        {note.content.substring(0, 60)}...
+                      </div>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
-      {/* Bottom keyboard shortcut helper panel */}
-      <div style={{
-        position: 'absolute', bottom: 12, left: '50%', transform: 'translateX(-50%)',
-        fontSize: 9.5, color: textMuted, display: 'flex', gap: 8, pointerEvents: 'none', whiteSpace: 'nowrap', zIndex: 10,
-        background: 'rgba(15,15,17,0.35)', padding: '2px 8px', borderRadius: 4, backdropFilter: 'blur(4px)',
-      }}>
-        <span>{t('canvas.hintPan')}</span> <span>-</span>
-        <span>{t('canvas.hintMoveCard')}</span> <span>-</span>
-        <span>{t('canvas.hintRightClick')}</span> <span>-</span>
-        <span>{t('canvas.hintUndo')}</span> <span>-</span>
-        <span>{t('canvas.hintCancel')}</span>
-      </div>
-
-      {/* Global scrollbar CSS */}
-      <style>{`
-        .canvas-card-scroll::-webkit-scrollbar {
-          width: 4px;
-          height: 4px;
-        }
-        .canvas-card-scroll::-webkit-scrollbar-track {
-          background: transparent;
-        }
-        .canvas-card-scroll::-webkit-scrollbar-thumb {
-          background: rgba(255, 255, 255, 0.08);
-          border-radius: 999px;
-        }
-        .canvas-card-scroll::-webkit-scrollbar-thumb:hover {
-          background: rgba(255, 255, 255, 0.15);
-        }
-      `}</style>
+      {/* WEB LINK MODAL */}
+      {showLinkModal && (
+        <div
+          onClick={() => setShowLinkModal(false)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(0,0,0,0.55)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 100,
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: 400,
+              backgroundColor: '#202020',
+              borderRadius: 8,
+              border: '1px solid #3c3c3c',
+              padding: 20,
+              boxShadow: '0 16px 40px rgba(0,0,0,0.6)',
+            }}
+          >
+            <h3 style={{ fontSize: 15, fontWeight: 600, color: '#dadada', marginBottom: 12 }}>Add Web Page</h3>
+            <input
+              type="text"
+              placeholder="https://example.com"
+              value={linkInput}
+              autoFocus
+              onChange={(e) => setLinkInput(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && addLinkCard()}
+              style={{
+                width: '100%',
+                padding: '8px 12px',
+                borderRadius: 6,
+                background: '#161616',
+                border: '1px solid #3c3c3c',
+                color: '#dadada',
+                fontSize: 13,
+                outline: 'none',
+                marginBottom: 16,
+              }}
+            />
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+              <button
+                onClick={() => setShowLinkModal(false)}
+                style={{
+                  background: 'none',
+                  border: '1px solid #3c3c3c',
+                  color: '#999',
+                  padding: '6px 14px',
+                  borderRadius: 6,
+                  cursor: 'pointer',
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => addLinkCard()}
+                style={{
+                  background: ACCENT_COLOR,
+                  border: 'none',
+                  color: '#fff',
+                  fontWeight: 600,
+                  padding: '6px 16px',
+                  borderRadius: 6,
+                  cursor: 'pointer',
+                }}
+              >
+                Add Link
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
+
+// Port Position Styling
+function getPortStyle(side: CanvasSide): React.CSSProperties {
+  switch (side) {
+    case 'top':    return { top: 0, left: '50%' };
+    case 'bottom': return { top: '100%', left: '50%' };
+    case 'left':   return { top: '50%', left: 0 };
+    case 'right':  return { top: '50%', left: '100%' };
+  }
+}
+
+// Invisible edge & corner resize hitboxes (no visible corner squares)
+function renderResizeHandles(
+  card: CanvasCard,
+  onHandleStart: (e: React.MouseEvent, card: CanvasCard, handle: string) => void
+) {
+  const handles = [
+    { h: 'n', style: { top: -5, left: 6, right: 6, height: 10, cursor: 'ns-resize' } },
+    { h: 's', style: { bottom: -5, left: 6, right: 6, height: 10, cursor: 'ns-resize' } },
+    { h: 'w', style: { left: -5, top: 6, bottom: 6, width: 10, cursor: 'ew-resize' } },
+    { h: 'e', style: { right: -5, top: 6, bottom: 6, width: 10, cursor: 'ew-resize' } },
+    { h: 'nw', style: { top: -5, left: -5, width: 12, height: 12, cursor: 'nwse-resize' } },
+    { h: 'ne', style: { top: -5, right: -5, width: 12, height: 12, cursor: 'nesw-resize' } },
+    { h: 'se', style: { bottom: -5, right: -5, width: 12, height: 12, cursor: 'nwse-resize' } },
+    { h: 'sw', style: { bottom: -5, left: -5, width: 12, height: 12, cursor: 'nesw-resize' } },
+  ];
+
+  return handles.map(({ h, style }) => (
+    <div
+      key={h}
+      data-resize-handle={h}
+      onMouseDown={(e) => onHandleStart(e, card, h)}
+      style={{
+        position: 'absolute',
+        ...style,
+        zIndex: 38,
+      }}
+    />
+  ));
+}
+
+const controlGroupStyle: React.CSSProperties = {
+  borderRadius: 6,
+  backgroundColor: 'var(--bg-elevated, #262626)',
+  border: '1px solid var(--border, #3c3c3c)',
+  boxShadow: '0 2px 8px rgba(0, 0, 0, 0.2)',
+  display: 'flex',
+  flexDirection: 'column',
+  overflow: 'hidden',
+};
+
+const controlItemStyle: React.CSSProperties = {
+  background: 'transparent',
+  border: 'none',
+  color: 'var(--text-muted, #999)',
+  cursor: 'pointer',
+  padding: 8,
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+};
+
+const settingsItemStyle: React.CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  padding: '7px 10px',
+  fontSize: 13,
+  color: 'var(--text, #dadada)',
+  background: 'none',
+  border: 'none',
+  borderRadius: 4,
+  cursor: 'pointer',
+  width: '100%',
+  textAlign: 'left',
+};
+
+const nodeToolbarBtnStyle: React.CSSProperties = {
+  background: 'none',
+  border: 'none',
+  color: 'var(--text-muted, #999)',
+  cursor: 'pointer',
+  padding: 5,
+  borderRadius: 4,
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+};
+
+const dockIconBtnStyle: React.CSSProperties = {
+  background: 'none',
+  border: 'none',
+  color: 'var(--text-muted, #999)',
+  cursor: 'pointer',
+  padding: '8px 10px',
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+};
+
+const contextMenuItemStyle: React.CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  gap: 8,
+  padding: '7px 12px',
+  fontSize: 13,
+  color: 'var(--text, #dadada)',
+  background: 'none',
+  border: 'none',
+  borderRadius: 4,
+  cursor: 'pointer',
+  textAlign: 'left',
+  width: '100%',
+};
