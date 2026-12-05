@@ -3,6 +3,7 @@ param(
   [switch]$Yes,
   [switch]$NonInteractive,
   [switch]$BuildFromSource,
+  [switch]$Force,
   [string]$SourceDir,
   [string]$Branch,
   [string]$InstallDir
@@ -79,8 +80,184 @@ function Copy-DirectoryContents($Source, $Destination) {
 
 Show-Banner
 
-# Step 1: Check Node.js
-Write-Step 1 "Checking Node.js & npm environment"
+# Step 1: Stop Running Instances First (so both binary updates & source builds don't hit file locks)
+Write-Step 1 "Checking for running Flint instances"
+$flintProcs = Get-Process -Name "Flint", "flint", "flint-desktop" -ErrorAction SilentlyContinue
+$electronProcs = Get-Process -Name "electron" -ErrorAction SilentlyContinue | Where-Object {
+  $_.Path -and ($_.Path -like "*$FlintHome*" -or $_.Path -like "*flint*")
+}
+$runningProcs = @($flintProcs) + @($electronProcs)
+if ($runningProcs.Count -gt 0) {
+  Write-Host "      Detected running Flint process. Gracefully stopping before update..." -ForegroundColor Yellow
+  foreach ($p in $runningProcs) {
+    try { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } catch {}
+  }
+  Start-Sleep -Seconds 1
+  Write-Ok "Running instances stopped"
+} else {
+  Write-Ok "No conflicting processes found"
+}
+
+function Try-BinaryInstall {
+  if ($BuildFromSource -or $SourceDir -or $env:FLINT_SOURCE_DIR) {
+    return $false
+  }
+
+  Write-Step 2 "Checking for official pre-packaged Flint desktop binary"
+  $ApiUrl = "https://api.github.com/repos/$RepoOwner/$RepoName/releases/latest"
+  try {
+    $Release = Invoke-RestMethod -Uri $ApiUrl -Headers @{ "User-Agent" = "Flint-Installer" } -TimeoutSec 15
+  } catch {
+    return $false
+  }
+
+  if (-not $Release -or -not $Release.assets) {
+    return $false
+  }
+
+  $ZipAsset = $Release.assets | Where-Object {
+    $_.name -match '\.zip$' -and ($_.name -match 'win' -or $_.name -notmatch 'linux|mac|darwin|arm64')
+  } | Select-Object -First 1
+
+  if (-not $ZipAsset) {
+    Write-Ok "No standalone Windows archive on latest release, falling back to source build"
+    return $false
+  }
+
+  $LatestTag = $Release.tag_name
+  $VersionFile = Join-Path $FlintHome ".version"
+  $CurrentVersion = if (Test-Path $VersionFile) { (Get-Content $VersionFile -Raw).Trim() } else { "" }
+  $ExistingExe = Get-ChildItem -Path $FlintApp -Filter "*.exe" -ErrorAction SilentlyContinue | Where-Object { $_.Name -match "Flint" } | Select-Object -First 1
+
+  if ($LatestTag -and ($CurrentVersion -eq $LatestTag) -and $ExistingExe -and (-not $Force)) {
+    Write-Ok "Flint is already up to date ($LatestTag)"
+    return $true
+  }
+
+  if ($CurrentVersion -and $LatestTag) {
+    Write-Host "      Updating Flint ($CurrentVersion -> $LatestTag)..." -ForegroundColor Cyan
+  } else {
+    Write-Host "      Found standalone Windows release: $($ZipAsset.name)" -ForegroundColor Cyan
+  }
+
+  $TempDir = Join-Path ([System.IO.Path]::GetTempPath()) ("flint-bin-" + [System.Guid]::NewGuid().ToString("N"))
+  $ZipFile = Join-Path $TempDir $ZipAsset.name
+  $ExtractDir = Join-Path $TempDir "extracted"
+  New-Item -ItemType Directory -Force -Path $TempDir, $ExtractDir, $FlintHome, $FlintBin | Out-Null
+
+  try {
+    Write-Host "      Downloading $($ZipAsset.name)..."
+    Invoke-WebRequest -Uri $ZipAsset.browser_download_url -OutFile $ZipFile
+    Expand-Archive -LiteralPath $ZipFile -DestinationPath $ExtractDir -Force
+
+    # Find Flint.exe inside extracted archive
+    $ExeFile = Get-ChildItem -Path $ExtractDir -Recurse -Filter "Flint*.exe" | Select-Object -First 1
+    if (-not $ExeFile) {
+      $ExeFile = Get-ChildItem -Path $ExtractDir -Recurse -Filter "*.exe" | Select-Object -First 1
+    }
+    if (-not $ExeFile) {
+      Write-Warn "No executable found in release archive, falling back to source build"
+      return $false
+    }
+
+    Remove-Item -Recurse -Force -LiteralPath $FlintApp -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force -Path $FlintApp | Out-Null
+    Copy-Item -Path (Join-Path $ExeFile.DirectoryName "*") -Destination $FlintApp -Recurse -Force
+
+    $InstalledExe = Join-Path $FlintApp $ExeFile.Name
+
+    # Create flint.cmd launcher
+    $Launcher = Join-Path $FlintBin "flint.cmd"
+    $LauncherBody = @"
+@echo off
+if not exist "$InstalledExe" (
+  echo Flint desktop binary is missing. Reinstall with: irm https://raw.githubusercontent.com/$RepoOwner/$RepoName/$RepoBranch/install.ps1 ^| iex 1>&2
+  exit /b 1
+)
+start "" "$InstalledExe" %*
+"@
+    Set-Content -LiteralPath $Launcher -Value $LauncherBody -Encoding ASCII
+
+    # Download updater & uninstaller scripts
+    $RawBase = "https://raw.githubusercontent.com/$RepoOwner/$RepoName/$RepoBranch"
+    foreach ($scriptName in @("uninstall.ps1", "uninstall.bat", "update.ps1", "update.bat")) {
+      try {
+        Invoke-WebRequest -Uri "$RawBase/$scriptName" -OutFile (Join-Path $FlintHome $scriptName) -ErrorAction SilentlyContinue
+      } catch {}
+    }
+
+    # Create flint-update.cmd & flint-uninstall.cmd
+    $UpdateLauncher = Join-Path $FlintBin "flint-update.cmd"
+    Set-Content -LiteralPath $UpdateLauncher -Value @"
+@echo off
+set "FLINT_HOME=$FlintHome"
+if exist "%FLINT_HOME%\update.ps1" (
+  powershell -NoProfile -ExecutionPolicy Bypass -File "%FLINT_HOME%\update.ps1" %*
+) else (
+  powershell -NoProfile -ExecutionPolicy Bypass -Command "irm $RawBase/update.ps1 | iex"
+)
+"@ -Encoding ASCII
+
+    $UninstallLauncher = Join-Path $FlintBin "flint-uninstall.cmd"
+    Set-Content -LiteralPath $UninstallLauncher -Value @"
+@echo off
+set "FLINT_HOME=$FlintHome"
+if exist "%FLINT_HOME%\uninstall.bat" (
+  call "%FLINT_HOME%\uninstall.bat" %*
+) else if exist "%FLINT_HOME%\uninstall.ps1" (
+  powershell -NoProfile -ExecutionPolicy Bypass -File "%FLINT_HOME%\uninstall.ps1" %*
+)
+"@ -Encoding ASCII
+
+    # Start Menu Shortcut
+    $StartMenu = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs"
+    New-Item -ItemType Directory -Force -Path $StartMenu | Out-Null
+    $ShortcutFile = Join-Path $StartMenu "Flint.lnk"
+    try {
+      $Shell = New-Object -ComObject WScript.Shell
+      $Shortcut = $Shell.CreateShortcut($ShortcutFile)
+      $Shortcut.TargetPath = $InstalledExe
+      $Shortcut.WorkingDirectory = $FlintApp
+      $Shortcut.IconLocation = "$InstalledExe,0"
+      $Shortcut.Description = "Flint local-first knowledge base with AI"
+      $Shortcut.Save()
+      Write-Ok "Start Menu shortcut created"
+    } catch {
+      Write-Warn "Could not create Start Menu shortcut."
+    }
+
+    # PATH configuration
+    $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
+    if (-not $UserPath) { $UserPath = "" }
+    if (-not ($UserPath.Split(";") -contains $FlintBin)) {
+      $NewPath = if ($UserPath) { "$UserPath;$FlintBin" } else { $FlintBin }
+      [Environment]::SetEnvironmentVariable("Path", $NewPath, "User")
+      Write-Ok "Added $FlintBin to your User PATH"
+    }
+    if (-not ($env:PATH.Split(";") -contains $FlintBin)) {
+      $env:PATH = "$FlintBin;$env:PATH"
+    }
+
+    if ($LatestTag) {
+      Set-Content -LiteralPath $VersionFile -Value $LatestTag -Encoding ASCII
+    }
+
+    Write-Ok "Pre-packaged binary installed ($LatestTag)! Run 'flint-update' anytime to update."
+    return $true
+  } catch {
+    Write-Warn "Binary install failed ($($_.Exception.Message)), falling back to source build..."
+    return $false
+  } finally {
+    Remove-Item -Recurse -Force -LiteralPath $TempDir -ErrorAction SilentlyContinue
+  }
+}
+
+if (Try-BinaryInstall) {
+  exit 0
+}
+
+# Step 2/3: Check Node.js (source build fallback)
+Write-Step 3 "Checking Node.js & npm environment"
 if (-not (Test-Command "node")) {
   Fail "Node.js 18+ is required. Please install it from https://nodejs.org and rerun this installer."
 }
@@ -96,8 +273,8 @@ if ($NodeMajor -lt 18) {
 Write-Ok "Node.js v$NodeVersion"
 Write-Ok "npm v$((& npm -v).Trim())"
 
-# Step 2: Check Python
-Write-Step 2 "Checking Python for local AI capabilities"
+# Step 3: Check Python
+Write-Step 3 "Checking Python for local AI capabilities"
 $PythonCmd = $null
 if (Test-Command "python") {
   $PythonCmd = "python"
@@ -109,26 +286,6 @@ if ($PythonCmd) {
   Write-Ok "$((& $PythonCmd --version 2>&1).Trim())"
 } else {
   Write-Warn "Python 3 was not detected. The note app will install, but local Python AI agent features will be disabled."
-}
-
-# Step 3: Check Running Instances
-Write-Step 3 "Checking for running Flint instances"
-$flintProcs = Get-Process -Name "flint", "flint-desktop" -ErrorAction SilentlyContinue
-$electronProcs = Get-Process -Name "electron" -ErrorAction SilentlyContinue | Where-Object {
-  $_.Path -and ($_.Path -like "*$FlintHome*" -or $_.Path -like "*flint*")
-}
-$runningProcs = @($flintProcs) + @($electronProcs)
-if ($runningProcs.Count -gt 0) {
-  Write-Host "      Detected running Flint process. Gracefully stopping before file update..." -ForegroundColor Yellow
-  foreach ($p in $runningProcs) {
-    try {
-      Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-    } catch {}
-  }
-  Start-Sleep -Seconds 1
-  Write-Ok "Running instances stopped"
-} else {
-  Write-Ok "No conflicting processes found"
 }
 
 # Step 4: Prepare Source
@@ -284,7 +441,7 @@ if (Test-Path $LogoPng) {
   Copy-Item -LiteralPath $LogoPng -Destination (Join-Path $FlintApp "flint-logo.png") -Force
 }
 
-# Deploy uninstaller scripts
+# Deploy uninstaller & updater scripts
 $UninstallerPs1 = Join-Path $BuildDir "uninstall.ps1"
 if (-not (Test-Path $UninstallerPs1)) { $UninstallerPs1 = Join-Path $SourceCache "uninstall.ps1" }
 if (Test-Path $UninstallerPs1) {
@@ -295,6 +452,17 @@ if (-not (Test-Path $UninstallerBat)) { $UninstallerBat = Join-Path $SourceCache
 if (Test-Path $UninstallerBat) {
   Copy-Item -LiteralPath $UninstallerBat -Destination (Join-Path $FlintHome "uninstall.bat") -Force
 }
+$UpdaterPs1 = Join-Path $BuildDir "update.ps1"
+if (-not (Test-Path $UpdaterPs1)) { $UpdaterPs1 = Join-Path $SourceCache "update.ps1" }
+if (Test-Path $UpdaterPs1) {
+  Copy-Item -LiteralPath $UpdaterPs1 -Destination (Join-Path $FlintHome "update.ps1") -Force
+}
+$UpdaterBat = Join-Path $BuildDir "update.bat"
+if (-not (Test-Path $UpdaterBat)) { $UpdaterBat = Join-Path $SourceCache "update.bat" }
+if (Test-Path $UpdaterBat) {
+  Copy-Item -LiteralPath $UpdaterBat -Destination (Join-Path $FlintHome "update.bat") -Force
+}
+Set-Content -LiteralPath (Join-Path $FlintHome ".version") -Value "source-$RepoBranch" -Encoding ASCII
 
 if ($InstallElectron) {
   $DesktopPackage = @"
@@ -356,6 +524,19 @@ if not exist "$VenvPython" (
 "$VenvPython" "$AgentHome\agent.py" %*
 "@
 Set-Content -LiteralPath $AgentLauncher -Value $AgentLauncherBody -Encoding ASCII
+
+# Create updater command wrapper
+$UpdateLauncher = Join-Path $FlintBin "flint-update.cmd"
+$UpdateLauncherBody = @"
+@echo off
+set "FLINT_HOME=$FlintHome"
+if exist "%FLINT_HOME%\update.ps1" (
+  powershell -NoProfile -ExecutionPolicy Bypass -File "%FLINT_HOME%\update.ps1" %*
+) else (
+  powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/$RepoOwner/$RepoName/$RepoBranch/update.ps1 | iex"
+)
+"@
+Set-Content -LiteralPath $UpdateLauncher -Value $UpdateLauncherBody -Encoding ASCII
 
 # Create uninstaller command wrapper
 $UninstallLauncher = Join-Path $FlintBin "flint-uninstall.cmd"

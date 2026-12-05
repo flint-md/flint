@@ -15,12 +15,17 @@ FLINT_VENV="$FLINT_HOME/venv"
 YES_MODE=false
 NON_INTERACTIVE=false
 BUILD_FROM_SOURCE=false
+FORCE_INSTALL=false
 LOCAL_SOURCE_OVERRIDE=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -y|--yes)
       YES_MODE=true
+      shift
+      ;;
+    --force)
+      FORCE_INSTALL=true
       shift
       ;;
     --non-interactive)
@@ -168,7 +173,8 @@ try_binary_install() {
     return 1
   fi
 
-  local appimage_url
+  local appimage_url latest_tag current_version
+  latest_tag="$(printf "%s" "$release_json" | grep -o '"tag_name": *"[^"]*"' | head -n 1 | cut -d '"' -f 4 || true)"
   appimage_url="$(printf "%s" "$release_json" | grep -o '"browser_download_url": *"[^"]*\.AppImage"' | head -n 1 | cut -d '"' -f 4 || true)"
 
   if [ -z "$appimage_url" ]; then
@@ -176,21 +182,63 @@ try_binary_install() {
     return 1
   fi
 
-  say "      Found standalone Linux AppImage: $appimage_url"
+  current_version=""
+  [ -f "$FLINT_HOME/.version" ] && current_version="$(cat "$FLINT_HOME/.version" 2>/dev/null || true)"
+
+  if [ -n "$latest_tag" ] && [ "$current_version" = "$latest_tag" ] && [ -x "$FLINT_APP/Flint.AppImage" ] && [ "$FORCE_INSTALL" = false ]; then
+    ok "Flint is already up to date ($latest_tag)"
+    return 0
+  fi
+
+  if [ -n "$current_version" ] && [ -n "$latest_tag" ]; then
+    say "      Updating Flint ($current_version -> $latest_tag)..."
+  else
+    say "      Found standalone Linux AppImage: $appimage_url"
+  fi
+
   mkdir -p "$FLINT_BIN" "$FLINT_APP"
   say "      Downloading Flint standalone desktop app..."
-  curl -fsSL "$appimage_url" -o "$FLINT_BIN/flint"
+  curl -fsSL "$appimage_url" -o "$FLINT_APP/Flint.AppImage.tmp"
+  chmod +x "$FLINT_APP/Flint.AppImage.tmp"
+  # Clean up any previous source-build runtime if switching from source to binary
+  rm -rf "$FLINT_APP/node_modules" "$FLINT_APP/dist" "$FLINT_APP/main.cjs" "$FLINT_APP/package.json" 2>/dev/null || true
+  mv -f "$FLINT_APP/Flint.AppImage.tmp" "$FLINT_APP/Flint.AppImage"
+
+  # Create launcher with automatic FUSE fallback
+  cat > "$FLINT_BIN/flint" <<LAUNCHER
+#!/usr/bin/env bash
+set -e
+APPIMAGE="$FLINT_APP/Flint.AppImage"
+if [ ! -x "\$APPIMAGE" ]; then
+  echo "Flint binary is missing. Reinstall with: curl -fsSL https://raw.githubusercontent.com/${REPO_OWNER}/${REPO_NAME}/${REPO_BRANCH}/install.sh | bash" >&2
+  exit 1
+fi
+if ldconfig -p 2>/dev/null | grep -q "libfuse.so.2" || [ -e /usr/lib/libfuse.so.2 ] || [ -e /lib/x86_64-linux-gnu/libfuse.so.2 ]; then
+  exec "\$APPIMAGE" "\$@"
+else
+  exec "\$APPIMAGE" --appimage-extract-and-run "\$@"
+fi
+LAUNCHER
   chmod +x "$FLINT_BIN/flint"
 
-  # Download logo & uninstaller
+  # Download logo, updater, and uninstaller
   curl -fsSL "https://raw.githubusercontent.com/${REPO_OWNER}/${REPO_NAME}/${REPO_BRANCH}/public/flint-logo.png" -o "$FLINT_APP/icon.png" 2>/dev/null || true
   curl -fsSL "https://raw.githubusercontent.com/${REPO_OWNER}/${REPO_NAME}/${REPO_BRANCH}/uninstall.sh" -o "$FLINT_HOME/uninstall.sh" 2>/dev/null || true
-  chmod +x "$FLINT_HOME/uninstall.sh" 2>/dev/null || true
+  curl -fsSL "https://raw.githubusercontent.com/${REPO_OWNER}/${REPO_NAME}/${REPO_BRANCH}/update.sh" -o "$FLINT_HOME/update.sh" 2>/dev/null || true
+  chmod +x "$FLINT_HOME/uninstall.sh" "$FLINT_HOME/update.sh" 2>/dev/null || true
 
-  # XDG icon registration
-  mkdir -p "$HOME/.local/share/icons/hicolor/512x512/apps" 2>/dev/null || true
-  [ -f "$FLINT_APP/icon.png" ] && cp "$FLINT_APP/icon.png" "$HOME/.local/share/icons/hicolor/512x512/apps/flint.png" 2>/dev/null || true
-  have gtk-update-icon-cache && gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
+  # XDG icon registration across standard sizes
+  if [ -f "$FLINT_APP/icon.png" ]; then
+    mkdir -p "$HOME/.local/share/pixmaps" 2>/dev/null || true
+    cp "$FLINT_APP/icon.png" "$HOME/.local/share/pixmaps/flint.png" 2>/dev/null || true
+    cp "$FLINT_APP/icon.png" "$HOME/.local/share/pixmaps/flint-desktop.png" 2>/dev/null || true
+    for s in 16 24 32 48 64 128 256 512; do
+      mkdir -p "$HOME/.local/share/icons/hicolor/${s}x${s}/apps" 2>/dev/null || true
+      cp "$FLINT_APP/icon.png" "$HOME/.local/share/icons/hicolor/${s}x${s}/apps/flint.png" 2>/dev/null || true
+      cp "$FLINT_APP/icon.png" "$HOME/.local/share/icons/hicolor/${s}x${s}/apps/flint-desktop.png" 2>/dev/null || true
+    done
+    have gtk-update-icon-cache && gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
+  fi
 
   # Desktop launcher
   if [ -d "$HOME/.local/share/applications" ] || mkdir -p "$HOME/.local/share/applications" 2>/dev/null; then
@@ -199,20 +247,34 @@ try_binary_install() {
 Name=Flint
 Comment=Local-first knowledge base with AI
 Exec=$FLINT_BIN/flint %U
-Icon=$FLINT_APP/icon.png
+Icon=flint
 Type=Application
 Categories=Office;Utility;TextEditor;
 Keywords=notes;markdown;knowledge;ai;
 StartupNotify=true
 Terminal=false
-StartupWMClass=Flint
+StartupWMClass=flint-desktop
 DESKTOP
     chmod +x "$HOME/.local/share/applications/flint.desktop"
+    cp "$HOME/.local/share/applications/flint.desktop" "$HOME/.local/share/applications/flint-desktop.desktop"
+    chmod +x "$HOME/.local/share/applications/flint-desktop.desktop"
     update-desktop-database "$HOME/.local/share/applications" >/dev/null 2>&1 || true
     ok "Application menu entry created"
   fi
 
-  # Uninstall command
+  # Update & Uninstall CLI wrappers
+  cat > "$FLINT_BIN/flint-update" <<LAUNCHER
+#!/usr/bin/env bash
+set -e
+FLINT_HOME="\${FLINT_HOME:-$FLINT_HOME}"
+if [ -f "\$FLINT_HOME/update.sh" ]; then
+  exec "\$FLINT_HOME/update.sh" "\$@"
+else
+  exec bash -c "curl -fsSL https://raw.githubusercontent.com/${REPO_OWNER}/${REPO_NAME}/${REPO_BRANCH}/update.sh | bash"
+fi
+LAUNCHER
+  chmod +x "$FLINT_BIN/flint-update"
+
   cat > "$FLINT_BIN/flint-uninstall" <<LAUNCHER
 #!/usr/bin/env bash
 set -e
@@ -228,6 +290,8 @@ fi
 LAUNCHER
   chmod +x "$FLINT_BIN/flint-uninstall"
 
+  [ -n "$latest_tag" ] && printf "%s\n" "$latest_tag" > "$FLINT_HOME/.version"
+
   case ":$PATH:" in
     *":$FLINT_BIN:"*) ok "Command available as flint" ;;
     *)
@@ -238,14 +302,15 @@ LAUNCHER
       ;;
   esac
 
-  ok "Pre-packaged binary installed in seconds without Node.js!"
+  ok "Pre-packaged binary installed (${latest_tag:-latest})! Run 'flint-update' anytime to update."
   return 0
 }
 
 stop_running_instances() {
   step 3 "Checking for running Flint instances"
-  if pkill -0 -f "flint-desktop" 2>/dev/null || pkill -0 -f "electron.*flint" 2>/dev/null; then
+  if pkill -0 -f "Flint.AppImage" 2>/dev/null || pkill -0 -f "flint-desktop" 2>/dev/null || pkill -0 -f "electron.*flint" 2>/dev/null; then
     say "      Closing running Flint instances to prevent file lock conflicts..."
+    pkill -f "Flint.AppImage" 2>/dev/null || true
     pkill -f "flint-desktop" 2>/dev/null || true
     pkill -f "electron.*flint" 2>/dev/null || true
     pkill -f "agent.py" 2>/dev/null || true
@@ -448,7 +513,7 @@ except Exception:
     fi
   fi
 
-  # Deploy uninstaller
+  # Deploy uninstaller & updater
   if [ -f "$BUILD_DIR/uninstall.sh" ]; then
     cp "$BUILD_DIR/uninstall.sh" "$FLINT_HOME/uninstall.sh"
     chmod +x "$FLINT_HOME/uninstall.sh"
@@ -456,6 +521,14 @@ except Exception:
     cp "$FLINT_SOURCE_CACHE/uninstall.sh" "$FLINT_HOME/uninstall.sh"
     chmod +x "$FLINT_HOME/uninstall.sh"
   fi
+  if [ -f "$BUILD_DIR/update.sh" ]; then
+    cp "$BUILD_DIR/update.sh" "$FLINT_HOME/update.sh"
+    chmod +x "$FLINT_HOME/update.sh"
+  elif [ -f "$FLINT_SOURCE_CACHE/update.sh" ]; then
+    cp "$FLINT_SOURCE_CACHE/update.sh" "$FLINT_HOME/update.sh"
+    chmod +x "$FLINT_HOME/update.sh"
+  fi
+  printf "source-%s\n" "$REPO_BRANCH" > "$FLINT_HOME/.version"
 
   cat > "$FLINT_APP/package.json" <<'JSON'
 {
@@ -508,6 +581,19 @@ set -e
 exec "$agent_python" "$FLINT_HOME/agent/agent.py" "\$@"
 AGENT
   chmod +x "$FLINT_BIN/flint-agent"
+
+  # Updater & Uninstaller CLI wrappers
+  cat > "$FLINT_BIN/flint-update" <<LAUNCHER
+#!/usr/bin/env bash
+set -e
+FLINT_HOME="\${FLINT_HOME:-$FLINT_HOME}"
+if [ -f "\$FLINT_HOME/update.sh" ]; then
+  exec "\$FLINT_HOME/update.sh" "\$@"
+else
+  exec bash -c "curl -fsSL https://raw.githubusercontent.com/${REPO_OWNER}/${REPO_NAME}/${REPO_BRANCH}/update.sh | bash"
+fi
+LAUNCHER
+  chmod +x "$FLINT_BIN/flint-update"
 
   # Uninstaller CLI wrapper
   cat > "$FLINT_BIN/flint-uninstall" <<LAUNCHER

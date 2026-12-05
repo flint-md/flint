@@ -46,7 +46,7 @@ echo -e "  ╚═╝     ╚══════╝╚═╝╚═╝  ╚══�
 echo -e "  ${BOLD}Flint Desktop Updater${NC}"
 echo ""
 
-if [ ! -d "$FLINT_HOME/app" ]; then
+if [ ! -d "$FLINT_HOME/app" ] && [ ! -x "$FLINT_HOME/bin/flint" ]; then
   echo "Flint is not installed at $FLINT_HOME."
   echo "Install with:"
   echo "  curl -fsSL $INSTALLER_URL | bash"
@@ -54,6 +54,7 @@ if [ ! -d "$FLINT_HOME/app" ]; then
 fi
 
 echo -e "${CYAN}[1/3] Closing running Flint processes...${NC}"
+pkill -f "Flint.AppImage" 2>/dev/null || true
 pkill -f "flint-desktop" 2>/dev/null || true
 pkill -f "electron.*flint" 2>/dev/null || true
 pkill -f "agent.py" 2>/dev/null || true
@@ -87,6 +88,9 @@ echo "============================================================"
 echo -e "${GREEN}  Flint Has Been Updated Successfully!${NC}"
 echo "============================================================"
 echo ""
-echo "  Run Flint:"
-echo "    $FLINT_HOME/bin/flint"
-echo ""
+  echo "  Run Flint:"
+  echo "    $FLINT_HOME/bin/flint"
+  if [ -f "$FLINT_HOME/.version" ]; then
+    echo "  Installed version: $(cat "$FLINT_HOME/.version")"
+  fi
+  echo ""
