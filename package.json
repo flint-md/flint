@@ -6,12 +6,10 @@
   "author": "flint-md <maintainers@flint-md.org>",
   "private": true,
   "type": "module",
-  "main": "electron/main.cjs",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "package": "node scripts/build-app.js",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build"
   },
@@ -41,43 +39,9 @@
     "@types/react": "19.2.7",
     "@types/react-dom": "19.2.3",
     "@vitejs/plugin-react": "5.1.1",
-    "electron": "^42.4.0",
-    "electron-builder": "^26.15.3",
     "tailwindcss": "4.1.17",
     "typescript": "5.9.3",
     "vite": "^7.3.2",
     "vite-plugin-singlefile": "2.3.0"
-  },
-  "build": {
-    "appId": "com.flint.app",
-    "mac": {
-      "category": "public.app-category.productivity"
-    },
-    "win": {
-      "target": [
-        "nsis",
-        "zip"
-      ],
-      "icon": "public/flint-logo.png"
-    },
-    "linux": {
-      "maintainer": "flint-md <maintainers@flint-md.org>",
-      "category": "Office",
-      "target": [
-        "AppImage",
-        "deb"
-      ],
-      "icon": "public/flint-logo.png"
-    },
-    "directories": {
-      "output": "dist_electron"
-    },
-    "asarUnpack": [
-      "electron/bin/**/*"
-    ],
-    "files": [
-      "dist/**/*",
-      "electron/**/*"
-    ]
   }
 }
