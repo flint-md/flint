@@ -3,6 +3,7 @@
   "productName": "Flint",
   "description": "Local AI Knowledge Base",
   "version": "2.1.0",
+  "author": "flint-md <maintainers@flint-md.org>",
   "private": true,
   "type": "module",
   "main": "electron/main.cjs",
@@ -50,11 +51,14 @@
     },
     "win": {
       "target": [
-        "nsis"
+        "nsis",
+        "zip"
       ],
       "icon": "public/flint-logo.png"
     },
     "linux": {
+      "maintainer": "flint-md <maintainers@flint-md.org>",
+      "category": "Office",
       "target": [
         "AppImage",
         "deb"
