@@ -34,9 +34,6 @@ if (-not (Test-Path $FlintApp) -and -not (Test-Path (Join-Path $FlintBin "flint.
 
 Write-Host "[1/3] Closing running Flint processes..." -ForegroundColor Cyan
 Get-Process -Name "Flint", "flint", "flint-desktop" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-Get-Process -Name "electron" -ErrorAction SilentlyContinue | Where-Object {
-  $_.Path -and ($_.Path -like "*$FlintHome*" -or $_.Path -like "*flint*")
-} | Stop-Process -Force -ErrorAction SilentlyContinue
 Start-Sleep -Seconds 1
 Write-Host "      OK  Ready for update" -ForegroundColor Green
 
