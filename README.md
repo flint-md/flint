@@ -32,7 +32,7 @@ The installer automatically checks for official prebuilt desktop binaries (AppIm
 Requirements:
 
 - Node.js 18 or newer (only needed when building from source or running in dev mode)
-- Python 3 (optional, for the local AI agent)
+- Rust toolchain (`cargo` / `rustc` via [rustup.rs](https://rustup.rs), only needed when building from source)
 - Ollama for local model chat, for example `ollama pull llama3.2`
 
 ## Features
@@ -64,12 +64,10 @@ Requirements:
 
 ### AI Agent
 
-- [ ] Optional local Python agent
-- [ ] Uses your notes as memory
-- [ ] Can read graph connections for more context
-- [ ] currently Works with Ollama only
-- [ ] Can search Wikipedia when internet access is enabled
-- [ ] Note-editing actions for supported requests
+- [x] Built-in native Rust AI client (no Python runtime required)
+- [x] Uses your notes and graph connections as context
+- [x] Works with Ollama, OpenAI, Gemini, and OpenAI-compatible endpoints
+- [x] Note-editing actions for supported requests
 
 ### Local First
 

@@ -1,51 +1,36 @@
 # How to Build and Install Flint
 
-Flint is packaged as a universal desktop application using **Electron** (for the frontend) and **PyInstaller** (for the backend AI agent). This means users can run Flint locally without needing to install Python or configure dependencies themselves.
+Flint is packaged as a native desktop application using **Rust (Tauri v2)** and **React + Vite**. Users can run Flint locally without needing Python or Electron.
 
 ## Requirements
-To generate the desktop installer from the source code, you need:
+To build the desktop installer from source, you need:
 - **Node.js** (v18+)
-- **Python 3**
-- **pip**
+- **Rust** (`cargo` and `rustc` via [rustup.rs](https://rustup.rs))
+- **Linux system libraries** (on Linux): `libwebkit2gtk-4.1-dev`, `libappindicator3-dev`, `librsvg2-dev`, `patchelf`
 
 ## 1. Initial Setup
-Before building the app for the first time, install the required frontend and backend dependencies:
+Install Node dependencies:
 
 ```bash
-# Install Node dependencies (including electron & electron-builder)
 npm install
-
-# Install PyInstaller (used to compile the Python backend)
-pip install pyinstaller
-
-# Install Python backend dependencies
-cd agent
-pip install -r requirements.txt
-cd ..
 ```
 
 ## 2. Generate the Desktop Installer
-To package the app into a standalone desktop executable, run the universal build command:
+To package the app into a standalone native desktop executable, run:
 
 ```bash
-npm run package
+npm run tauri:build
 ```
 
 ### What this command does:
-1. **Builds the React Frontend:** Runs Vite to create the optimized web assets.
-2. **Compiles the Python Agent:** Uses PyInstaller to bundle `agent.py` into a single, standalone executable binary (`agent.exe` on Windows, or `agent` on Linux).
-3. **Packages the Electron App:** Bundles the UI and the compiled Python agent into a final installer based on your operating system.
+1. **Builds the React Frontend:** Runs Vite (`npm run build`) to create `dist/index.html`.
+2. **Compiles the Rust Backend:** Builds `src-tauri/` with Tauri v2, bundling native file-system vault access and the Rust AI client.
+3. **Packages the App:** Produces native installers/bundles under `src-tauri/target/release/bundle/`.
 
 ## 3. Locate the Generated App
-Once the command finishes, the native installer will be available in the `dist_electron/` directory:
-
-- **Windows:** You will find a file like `Flint Setup 1.0.0.exe`
-- **Linux:** You will find an `.AppImage` and a `.deb` package.
-
-> **Note:** To build a Windows `.exe`, you must run the package command on a Windows machine. To build a Linux `.AppImage`, you must run the package command on a Linux machine.
+- **Windows:** `src-tauri/target/release/bundle/nsis/` (`.exe` installer) and `src-tauri/target/release/flint.exe`.
+- **Linux:** `src-tauri/target/release/bundle/appimage/` (`.AppImage`) and `src-tauri/target/release/bundle/deb/` (`.deb`).
 
 ## Development Mode
-If you just want to run the app in development mode without building the full desktop package, simply run:
-```bash
-npm run dev
-```
+- Web dev server: `npm run dev`
+- Native Tauri desktop dev mode: `npm run tauri:dev`
