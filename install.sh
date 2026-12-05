@@ -16,6 +16,7 @@ YES_MODE=false
 NON_INTERACTIVE=false
 BUILD_FROM_SOURCE=false
 FORCE_INSTALL=false
+INSTALL_CHANNEL="${FLINT_CHANNEL:-}"
 LOCAL_SOURCE_OVERRIDE=""
 
 while [[ $# -gt 0 ]]; do
@@ -27,6 +28,22 @@ while [[ $# -gt 0 ]]; do
     --force)
       FORCE_INSTALL=true
       shift
+      ;;
+    --release)
+      INSTALL_CHANNEL="release"
+      shift
+      ;;
+    --main)
+      INSTALL_CHANNEL="main"
+      BUILD_FROM_SOURCE=true
+      shift
+      ;;
+    --channel)
+      INSTALL_CHANNEL="${2:-}"
+      if [ "$INSTALL_CHANNEL" = "main" ]; then
+        BUILD_FROM_SOURCE=true
+      fi
+      shift 2
       ;;
     --non-interactive)
       NON_INTERACTIVE=true
@@ -649,11 +666,56 @@ cleanup() {
   rm -rf "${BUILD_DIR:-}" 2>/dev/null || true
 }
 
+choose_install_channel() {
+  if [ -n "$LOCAL_SOURCE_OVERRIDE" ]; then
+    INSTALL_CHANNEL="main"
+    return
+  fi
+
+  if [ -z "$INSTALL_CHANNEL" ]; then
+    if [ "$BUILD_FROM_SOURCE" = true ]; then
+      INSTALL_CHANNEL="main"
+      return
+    fi
+
+    if [ "$YES_MODE" = true ] || [ "$NON_INTERACTIVE" = true ]; then
+      INSTALL_CHANNEL="release"
+      say "      ${DIM}Install source [auto: 1) Latest Release]${NC}"
+      return
+    fi
+
+    if [ -r /dev/tty ]; then
+      say "  Select installation source:"
+      say "    ${CYAN}1)${NC} Latest Release ${DIM}(Recommended — prebuilt binary, fast)${NC}"
+      say "    ${CYAN}2)${NC} main branch    ${DIM}(Latest development code from main)${NC}"
+      local choice=""
+      read -r -p "  Choice [1/2, default 1]: " choice </dev/tty || choice="1"
+      case "${choice:-1}" in
+        2|main|Main|MAIN)
+          INSTALL_CHANNEL="main"
+          BUILD_FROM_SOURCE=true
+          ;;
+        *)
+          INSTALL_CHANNEL="release"
+          ;;
+      esac
+      say ""
+    else
+      INSTALL_CHANNEL="release"
+    fi
+  fi
+
+  if [ "$INSTALL_CHANNEL" = "main" ]; then
+    BUILD_FROM_SOURCE=true
+  fi
+}
+
 main() {
   print_header
+  choose_install_channel
   stop_running_instances
 
-  if try_binary_install; then
+  if [ "$INSTALL_CHANNEL" = "release" ] && try_binary_install; then
     return 0
   fi
 
