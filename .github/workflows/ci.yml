@@ -20,8 +20,8 @@ permissions:
   contents: write
 
 jobs:
-  verify:
-    name: Verify (${{ matrix.os }})
+  build-and-verify:
+    name: Verify & Build (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -72,54 +72,19 @@ jobs:
         working-directory: src-tauri
         run: cargo test
 
-  rolling-release:
-    name: Rolling Release (${{ matrix.os }})
-    needs: verify
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: 'npm'
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Rust cache
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-
-      - name: Install Linux dependencies
-        if: matrix.os == 'ubuntu-latest'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
-
-      - name: Install Node dependencies
-        run: npm ci || npm install
-
       - name: Build Tauri v2 desktop bundles
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: npm run tauri:build
 
       - name: Package portable Windows zip
-        if: matrix.os == 'windows-latest'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.os == 'windows-latest'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist_release | Out-Null
           Compress-Archive -Path src-tauri/target/release/flint.exe -DestinationPath dist_release/Flint-win-x64.zip -Force
 
       - name: Publish rolling-main pre-release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: rolling-main
