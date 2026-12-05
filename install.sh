@@ -439,7 +439,7 @@ install_desktop_app() {
 
   cd "$BUILD_DIR"
   say "      Compiling Rust Tauri binary (this may take a few minutes on first build)..."
-  cargo build --release --manifest-path "$BUILD_DIR/src-tauri/Cargo.toml"
+  cargo build --release --manifest-path "$BUILD_DIR/src-tauri/Cargo.toml" --features tauri/custom-protocol
 
   local built_bin="$BUILD_DIR/src-tauri/target/release/flint"
   [ -x "$built_bin" ] || fail "Tauri build failed: $built_bin not found."
