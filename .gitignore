@@ -11,4 +11,6 @@ build/
 temp_asar/
 electron_log.txt
 __pycache__/
-*.pyc
+*.pyc
+src-tauri/target/
+
