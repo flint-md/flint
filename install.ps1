@@ -388,7 +388,7 @@ Write-Ok "Frontend build complete"
 Write-Step 6 "Building Tauri v2 desktop binary"
 $ManifestPath = Join-Path $BuildDir "src-tauri\Cargo.toml"
 Write-Host "      Compiling Rust Tauri binary (this may take a few minutes on first build)..."
-& cargo build --release --manifest-path $ManifestPath
+& cargo build --release --manifest-path $ManifestPath --features tauri/custom-protocol
 if ($LASTEXITCODE -ne 0) {
   Fail "Tauri Rust build failed."
 }
