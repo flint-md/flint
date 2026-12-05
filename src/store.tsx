@@ -1,5 +1,5 @@
 import { createContext, useContext, useReducer, useEffect, useRef, useCallback, type ReactNode } from 'react';
-import type { Note, Folder, Vault, AppState, ChatMessage, AISettings, VaultWorkspace, CanvasCard, FlintSettings } from './types';
+import type { Note, Folder, Vault, AppState, ChatMessage, AISettings, VaultWorkspace, CanvasCard, CanvasConnection, FlintSettings } from './types';
 
 const STORAGE_KEY = 'flint-data';
 const SUPPORTED_AI_PROVIDERS = ['ollama', 'openai', 'gemini', 'openai-compatible'] as const;
@@ -48,7 +48,15 @@ function normalizeAISettings(raw: unknown): AISettings {
   return merged;
 }
 
-function buildWorkspace(notes: Note[], folders: Folder[], openTabs?: string[], activeNoteId?: string | null, hasFolderHandle = false, canvasCards: CanvasCard[] = []): VaultWorkspace {
+function buildWorkspace(
+  notes: Note[],
+  folders: Folder[],
+  openTabs?: string[],
+  activeNoteId?: string | null,
+  hasFolderHandle = false,
+  canvasCards: CanvasCard[] = [],
+  canvasConnections: CanvasConnection[] = []
+): VaultWorkspace {
   const firstNoteId = notes[0]?.id || null;
   const normalizedTabs = (openTabs || []).filter(id => notes.some(note => note.id === id));
   const fallbackTabs = normalizedTabs.length ? normalizedTabs : firstNoteId ? [firstNoteId] : [];
@@ -63,6 +71,7 @@ function buildWorkspace(notes: Note[], folders: Folder[], openTabs?: string[], a
     activeNoteId: fallbackActive,
     hasFolderHandle,
     canvasCards,
+    canvasConnections,
   };
 }
 
@@ -100,6 +109,7 @@ function updateCurrentWorkspace(state: AppState, updater: (workspace: VaultWorks
     updated.activeNoteId,
     updated.hasFolderHandle,
     updated.canvasCards,
+    updated.canvasConnections,
   );
   const nextState = {
     ...state,
@@ -137,6 +147,7 @@ function loadState(): AppState | null {
             workspace?.activeNoteId || (vault.id === activeVaultId ? parsed.activeNoteId || null : null),
             false,
             workspace?.canvasCards || [],
+            workspace?.canvasConnections || [],
           )];
         })
       ) as Record<string, VaultWorkspace>;
@@ -457,6 +468,7 @@ type Action =
   | { type: 'SET_FOLDER_HANDLE'; payload: boolean }
   | { type: 'CREATE_FOLDER_VAULT'; payload: { id: string; name: string; color: string; folderPath: string } }
   | { type: 'UPDATE_CANVAS_CARDS'; payload: CanvasCard[] }
+  | { type: 'UPDATE_CANVAS_DATA'; payload: { cards: CanvasCard[]; connections: CanvasConnection[] } }
   | { type: 'UPDATE_SETTINGS'; payload: Partial<FlintSettings> };
 
 function reducer(state: AppState, action: Action): AppState {
@@ -474,6 +486,7 @@ function reducer(state: AppState, action: Action): AppState {
       };
     }
     case 'UPDATE_CANVAS_CARDS': return updateCurrentWorkspace(state, workspace => ({ ...workspace, canvasCards: action.payload }));
+    case 'UPDATE_CANVAS_DATA': return updateCurrentWorkspace(state, workspace => ({ ...workspace, canvasCards: action.payload.cards, canvasConnections: action.payload.connections }));
     case 'OPEN_VAULT': {
       const vault = state.vaults.find(v => v.id === action.payload);
       if (!vault) return state;
