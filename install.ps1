@@ -3,6 +3,8 @@ param(
   [switch]$Yes,
   [switch]$NonInteractive,
   [switch]$BuildFromSource,
+  [switch]$Main,
+  [string]$Channel,
   [switch]$Force,
   [string]$SourceDir,
   [string]$Branch,
@@ -14,6 +16,7 @@ $ErrorActionPreference = "Stop"
 $RepoOwner = if ($env:FLINT_REPO_OWNER) { $env:FLINT_REPO_OWNER } else { "flint-md" }
 $RepoName = "flint"
 $RepoBranch = if ($Branch) { $Branch } elseif ($env:FLINT_BRANCH) { $env:FLINT_BRANCH } else { "main" }
+$InstallChannel = if ($Main) { "main" } elseif ($Channel) { $Channel } elseif ($env:FLINT_CHANNEL) { $env:FLINT_CHANNEL } else { "release" }
 $RepoArchiveUrl = "https://github.com/$RepoOwner/$RepoName/archive/refs/heads/$RepoBranch.zip"
 
 $FlintHome = if ($InstallDir) { $InstallDir } elseif ($env:FLINT_HOME) { $env:FLINT_HOME } else { Join-Path $env:USERPROFILE ".flint" }
@@ -100,8 +103,13 @@ function Try-BinaryInstall {
     return $false
   }
 
-  Write-Step 2 "Checking for official pre-packaged Flint desktop binary"
-  $ApiUrl = "https://api.github.com/repos/$RepoOwner/$RepoName/releases/latest"
+  if ($InstallChannel -eq "main") {
+    Write-Step 2 "Checking for rolling main prebuilt Flint desktop binary"
+    $ApiUrl = "https://api.github.com/repos/$RepoOwner/$RepoName/releases/tags/rolling-main"
+  } else {
+    Write-Step 2 "Checking for official pre-packaged Flint desktop binary"
+    $ApiUrl = "https://api.github.com/repos/$RepoOwner/$RepoName/releases/latest"
+  }
   try {
     $Release = Invoke-RestMethod -Uri $ApiUrl -Headers @{ "User-Agent" = "Flint-Installer" } -TimeoutSec 15
   } catch {
@@ -122,17 +130,18 @@ function Try-BinaryInstall {
   }
 
   $LatestTag = $Release.tag_name
+  $VersionKey = if ($LatestTag -eq "rolling-main" -and $Release.published_at) { "rolling-main-$($Release.published_at)" } else { $LatestTag }
   $VersionFile = Join-Path $FlintHome ".version"
   $CurrentVersion = if (Test-Path $VersionFile) { (Get-Content $VersionFile -Raw).Trim() } else { "" }
   $ExistingExe = Get-ChildItem -Path $FlintApp -Filter "*.exe" -ErrorAction SilentlyContinue | Where-Object { $_.Name -match "Flint" } | Select-Object -First 1
 
-  if ($LatestTag -and ($CurrentVersion -eq $LatestTag) -and $ExistingExe -and (-not $Force)) {
-    Write-Ok "Flint is already up to date ($LatestTag)"
+  if ($VersionKey -and ($CurrentVersion -eq $VersionKey) -and $ExistingExe -and (-not $Force)) {
+    Write-Ok "Flint is already up to date ($VersionKey)"
     return $true
   }
 
-  if ($CurrentVersion -and $LatestTag) {
-    Write-Host "      Updating Flint ($CurrentVersion -> $LatestTag)..." -ForegroundColor Cyan
+  if ($CurrentVersion -and $VersionKey) {
+    Write-Host "      Updating Flint ($CurrentVersion -> $VersionKey)..." -ForegroundColor Cyan
   } else {
     Write-Host "      Found standalone Windows release: $($ZipAsset.name)" -ForegroundColor Cyan
   }
@@ -258,11 +267,11 @@ if exist "%FLINT_HOME%\uninstall.bat" (
       $env:PATH = "$FlintBin;$env:PATH"
     }
 
-    if ($LatestTag) {
-      Set-Content -LiteralPath $VersionFile -Value $LatestTag -Encoding ASCII
+    if ($VersionKey) {
+      Set-Content -LiteralPath $VersionFile -Value $VersionKey -Encoding ASCII
     }
 
-    Write-Ok "Pre-packaged binary installed ($LatestTag)! Run 'flint-update' anytime to update."
+    Write-Ok "Pre-packaged binary installed ($VersionKey)! Run 'flint-update' anytime to update."
     return $true
   } catch {
     Write-Warn "Binary install failed ($($_.Exception.Message)), falling back to source build..."

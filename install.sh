@@ -35,14 +35,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --main)
       INSTALL_CHANNEL="main"
-      BUILD_FROM_SOURCE=true
       shift
       ;;
     --channel)
       INSTALL_CHANNEL="${2:-}"
-      if [ "$INSTALL_CHANNEL" = "main" ]; then
-        BUILD_FROM_SOURCE=true
-      fi
       shift 2
       ;;
     --non-interactive)
@@ -174,8 +170,13 @@ try_binary_install() {
     return 1
   fi
 
-  step 1 "Checking for official pre-packaged Flint desktop binary"
   local api_url="https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/releases/latest"
+  if [ "$INSTALL_CHANNEL" = "main" ]; then
+    step 1 "Checking for rolling main prebuilt Flint desktop binary"
+    api_url="https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/releases/tags/rolling-main"
+  else
+    step 1 "Checking for official pre-packaged Flint desktop binary"
+  fi
   local release_json
   release_json="$(curl -fsSL -H "User-Agent: Flint-Installer" "$api_url" 2>/dev/null || true)"
 
@@ -183,25 +184,31 @@ try_binary_install() {
     return 1
   fi
 
-  local appimage_url latest_tag current_version
+  local appimage_url latest_tag published_at version_key current_version
   latest_tag="$(printf "%s" "$release_json" | grep -o '"tag_name": *"[^"]*"' | head -n 1 | cut -d '"' -f 4 || true)"
+  published_at="$(printf "%s" "$release_json" | grep -o '"published_at": *"[^"]*"' | head -n 1 | cut -d '"' -f 4 || true)"
   appimage_url="$(printf "%s" "$release_json" | grep -o '"browser_download_url": *"[^"]*\.AppImage"' | head -n 1 | cut -d '"' -f 4 || true)"
 
   if [ -z "$appimage_url" ]; then
-    ok "No standalone AppImage on latest release, falling back to fast prebuilt runtime"
+    ok "No standalone AppImage on ${INSTALL_CHANNEL:-latest} release, falling back to source build"
     return 1
+  fi
+
+  version_key="$latest_tag"
+  if [ "$latest_tag" = "rolling-main" ] && [ -n "$published_at" ]; then
+    version_key="rolling-main-${published_at}"
   fi
 
   current_version=""
   [ -f "$FLINT_HOME/.version" ] && current_version="$(cat "$FLINT_HOME/.version" 2>/dev/null || true)"
 
-  if [ -n "$latest_tag" ] && [ "$current_version" = "$latest_tag" ] && [ -x "$FLINT_APP/Flint.AppImage" ] && [ "$FORCE_INSTALL" = false ]; then
-    ok "Flint is already up to date ($latest_tag)"
+  if [ -n "$version_key" ] && [ "$current_version" = "$version_key" ] && [ -x "$FLINT_APP/Flint.AppImage" ] && [ "$FORCE_INSTALL" = false ]; then
+    ok "Flint is already up to date ($version_key)"
     return 0
   fi
 
-  if [ -n "$current_version" ] && [ -n "$latest_tag" ]; then
-    say "      Updating Flint ($current_version -> $latest_tag)..."
+  if [ -n "$current_version" ] && [ -n "$version_key" ]; then
+    say "      Updating Flint ($current_version -> $version_key)..."
   else
     say "      Found standalone Linux AppImage: $appimage_url"
   fi
@@ -322,7 +329,7 @@ fi
 LAUNCHER
   chmod +x "$FLINT_BIN/flint-uninstall"
 
-  [ -n "$latest_tag" ] && printf "%s\n" "$latest_tag" > "$FLINT_HOME/.version"
+  [ -n "$version_key" ] && printf "%s\n" "$version_key" > "$FLINT_HOME/.version"
 
   register_cli_commands
 
@@ -631,13 +638,12 @@ choose_install_channel() {
     if [ -r /dev/tty ]; then
       say "  Select installation source:"
       say "    ${CYAN}1)${NC} Latest Release ${DIM}(Recommended — prebuilt binary, fast)${NC}"
-      say "    ${CYAN}2)${NC} main branch    ${DIM}(Latest development code from main)${NC}"
+      say "    ${CYAN}2)${NC} main branch    ${DIM}(Rolling main prebuilt binary, fallback to source)${NC}"
       local choice=""
       read -r -p "  Choice [1/2, default 1]: " choice </dev/tty || choice="1"
       case "${choice:-1}" in
         2|main|Main|MAIN)
           INSTALL_CHANNEL="main"
-          BUILD_FROM_SOURCE=true
           ;;
         *)
           INSTALL_CHANNEL="release"
@@ -648,10 +654,6 @@ choose_install_channel() {
       INSTALL_CHANNEL="release"
     fi
   fi
-
-  if [ "$INSTALL_CHANNEL" = "main" ]; then
-    BUILD_FROM_SOURCE=true
-  fi
 }
 
 main() {
@@ -659,7 +661,7 @@ main() {
   choose_install_channel
   stop_running_instances
 
-  if [ "$INSTALL_CHANNEL" = "release" ] && try_binary_install; then
+  if try_binary_install; then
     return 0
   fi
 
