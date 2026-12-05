@@ -66,8 +66,8 @@ echo ""
 
 echo -e "${CYAN}[1/4] Stopping Flint processes...${NC}"
 pkill -f "flint-desktop" 2>/dev/null || true
-pkill -f "electron.*flint" 2>/dev/null || true
-pkill -f "agent.py" 2>/dev/null || true
+pkill -f "Flint.AppImage" 2>/dev/null || true
+pkill -x "flint" 2>/dev/null || true
 pkill -f "$FLINT_HOME" 2>/dev/null || true
 echo "      OK  Processes stopped"
 
@@ -84,8 +84,8 @@ echo -e "${CYAN}[3/4] Removing system commands and PATH entries...${NC}"
 if [ -L "/usr/local/bin/flint" ] || [ -f "/usr/local/bin/flint" ]; then
   rm -f "/usr/local/bin/flint" 2>/dev/null || sudo rm -f "/usr/local/bin/flint" 2>/dev/null || true
 fi
-rm -f "$FLINT_HOME/bin/flint" "$FLINT_HOME/bin/flint-agent" "$FLINT_HOME/bin/flint-update" "$FLINT_HOME/bin/flint-uninstall" 2>/dev/null || true
-rm -f "$HOME/.local/bin/flint" "$HOME/.local/bin/flint-agent" "$HOME/.local/bin/flint-update" "$HOME/.local/bin/flint-uninstall" 2>/dev/null || true
+rm -f "$FLINT_HOME/bin/flint" "$FLINT_HOME/bin/flint-update" "$FLINT_HOME/bin/flint-uninstall" 2>/dev/null || true
+rm -f "$HOME/.local/bin/flint" "$HOME/.local/bin/flint-update" "$HOME/.local/bin/flint-uninstall" 2>/dev/null || true
 
 # Clean PATH entries from common shell rc files
 for rc_file in "$HOME/.profile" "$HOME/.bashrc" "$HOME/.zshrc" "$HOME/.config/fish/config.fish"; do
@@ -98,7 +98,7 @@ echo "      OK  System commands and PATH entries cleaned"
 
 echo -e "${CYAN}[4/4] Removing Flint files...${NC}"
 if [[ "$KEEP_DATA" =~ ^[Yy]$ ]]; then
-  rm -rf "$FLINT_HOME/app" "$FLINT_HOME/agent" "$FLINT_HOME/source" "$FLINT_HOME/.build" "$FLINT_HOME/bin" "$FLINT_HOME/venv" "$FLINT_HOME/uninstall.sh"
+  rm -rf "$FLINT_HOME/app" "$FLINT_HOME/source" "$FLINT_HOME/.build" "$FLINT_HOME/bin" "$FLINT_HOME/uninstall.sh"
   echo "      OK  Flint app removed. Vault data preserved at $FLINT_HOME"
 else
   rm -rf "$FLINT_HOME"
