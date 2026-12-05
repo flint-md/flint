@@ -1,4 +1,6 @@
 import type { Note, AIAction, AISettings } from '../types';
+import { invoke } from '@tauri-apps/api/core';
+import { isTauri } from './platform';
 
 const AGENT_URL = 'http://127.0.0.1:5100';
 const DEFAULT_OLLAMA = 'http://127.0.0.1:11434';
@@ -13,6 +15,17 @@ function timeout(ms: number) {
 // ── Status Checks ──────────────────────────────────────────
 
 export async function checkOllamaStatus(url: string): Promise<'connected' | 'disconnected'> {
+  if (isTauri()) {
+    try {
+      const res = await invoke<{ status: string }>('ai_status', {
+        ollamaUrl: url || DEFAULT_OLLAMA,
+      });
+      return res.status === 'connected' ? 'connected' : 'disconnected';
+    } catch {
+      return 'disconnected';
+    }
+  }
+
   try {
     const res = await Promise.race([
       fetch(`${AGENT_URL}/status`, { method: 'GET' }),
@@ -36,6 +49,17 @@ export async function checkOllamaStatus(url: string): Promise<'connected' | 'dis
 }
 
 export async function fetchOllamaModels(url: string): Promise<string[]> {
+  if (isTauri()) {
+    try {
+      return await invoke<string[]>('ai_models', {
+        provider: 'ollama',
+        ollamaUrl: url || DEFAULT_OLLAMA,
+      });
+    } catch {
+      return [];
+    }
+  }
+
   // Try agent first
   try {
     const res = await Promise.race([
@@ -63,6 +87,10 @@ export async function fetchOllamaModels(url: string): Promise<string[]> {
 }
 
 export async function checkAgentStatus(): Promise<boolean> {
+  if (isTauri()) {
+    return true;
+  }
+
   try {
     const res = await Promise.race([
       fetch(`${AGENT_URL}/status`),
@@ -186,6 +214,35 @@ export async function askFlintAI(
   };
 
   let fullContent = '';
+
+  // ── Level 0: Native Rust AI inside Tauri ───────────────
+  if (isTauri()) {
+    try {
+      const res = await invoke<{
+        content: string;
+        usedOllama: boolean;
+        actions?: AIAction[];
+        error?: string;
+      }>('ai_chat', { request: body });
+
+      if (res.error && !res.content) {
+        onError(res.error);
+        return;
+      }
+
+      const text = res.content || '';
+      if (text) {
+        fullContent = text;
+        onChunk(text);
+      }
+      onDone(fullContent, undefined, res.usedOllama, res.actions);
+      return;
+    } catch (tauriErr) {
+      const msg = tauriErr instanceof Error ? tauriErr.message : String(tauriErr);
+      onError(msg);
+      return;
+    }
+  }
 
   // ── Level 1: Try Python Agent ──────────────────────────
   try {
