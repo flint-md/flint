@@ -3,6 +3,13 @@ import { useStore } from '../store';
 import { FlintLogo, FlintLogoLarge } from './FlintLogo';
 import { X, Type, Save, AlignLeft, Hash, WrapText, CheckSquare, Download, Upload, Trash2, Info, Brain, Wifi, WifiOff, RefreshCw, Globe, FolderOpen, FolderPlus } from 'lucide-react';
 import { fetchOllamaModels, checkOllamaStatus, checkAgentStatus } from '../services/ollama';
+import {
+  isFileSystemSupported,
+  pickVaultDirectory,
+  readAllMarkdownFiles,
+  requestPermission,
+  storeHandle,
+} from '../services/filesystem';
 import type { Note, Folder, FlintSettings } from '../types';
 import { useTranslation, Trans } from 'react-i18next';
 
@@ -135,15 +142,17 @@ export function SettingsPanel() {
   // Open a folder from system as a vault
   const openFolderAsVault = async () => {
     try {
-      // Check if File System Access API is available
-      if (!('showDirectoryPicker' in window)) {
+      // Check if File System Access API or Tauri native FS is available
+      if (!isFileSystemSupported()) {
         alert('Your browser does not support the File System Access API.\n\nTo use this feature, please use Chrome, Edge, or Opera.\n\nAlternatively, you can import .md files manually using the button below.');
         return;
       }
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const dirHandle = await (window as any).showDirectoryPicker({ mode: 'readwrite' });
+      const dirHandle = await pickVaultDirectory();
       if (!dirHandle) return;
+      const permitted = await requestPermission(dirHandle);
+      if (!permitted) return;
 
+      const files = await readAllMarkdownFiles(dirHandle);
       const importedNotes: Note[] = [];
       const importedFolders: Folder[] = [];
       const folderMap = new Map<string, string>();
@@ -152,35 +161,33 @@ export function SettingsPanel() {
       const rootFolderId = Math.random().toString(36).slice(2) + Date.now().toString(36);
       importedFolders.push({ id: rootFolderId, name: dirHandle.name, parentId: null, collapsed: false });
 
-      // Recursively read directory
-      async function readDirectory(handle: any, parentId: string | null, path: string) {
-        for await (const entry of handle.values()) {
-          if (entry.kind === 'directory') {
-            const folderId = Math.random().toString(36).slice(2) + Date.now().toString(36);
-            importedFolders.push({ id: folderId, name: entry.name, parentId, collapsed: false });
-            folderMap.set(path + '/' + entry.name, folderId);
-            await readDirectory(entry, folderId, path + '/' + entry.name);
-          } else if (entry.kind === 'file' && entry.name.endsWith('.md')) {
-            try {
-              const file = await entry.getFile();
-              const content = await file.text();
-              const title = entry.name.replace('.md', '');
-              importedNotes.push({
-                id: Math.random().toString(36).slice(2) + Date.now().toString(36),
-                title,
-                content,
-                folderId: parentId,
-                pinned: false,
-                filePath: path + '/' + entry.name,
-                createdAt: file.lastModified || Date.now(),
-                updatedAt: file.lastModified || Date.now(),
-              });
-            } catch { /* skip unreadable files */ }
+      for (const f of files) {
+        const pathParts = f.path.split('/');
+        let parentId = rootFolderId;
+        if (pathParts.length > 1) {
+          let currentPath = '';
+          for (let j = 0; j < pathParts.length - 1; j++) {
+            const folderName = pathParts[j];
+            currentPath = currentPath ? `${currentPath}/${folderName}` : folderName;
+            if (!folderMap.has(currentPath)) {
+              const fid = Math.random().toString(36).slice(2) + Date.now().toString(36);
+              folderMap.set(currentPath, fid);
+              importedFolders.push({ id: fid, name: folderName, parentId, collapsed: false });
+            }
+            parentId = folderMap.get(currentPath)!;
           }
         }
+        importedNotes.push({
+          id: Math.random().toString(36).slice(2) + Date.now().toString(36),
+          title: f.name,
+          content: f.content,
+          folderId: parentId,
+          pinned: false,
+          filePath: `${dirHandle.name}/${f.path}.md`,
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        });
       }
-
-      await readDirectory(dirHandle, rootFolderId, dirHandle.name);
 
       if (importedNotes.length === 0) {
         alert('No .md files found in the selected folder.');
@@ -189,6 +196,7 @@ export function SettingsPanel() {
 
       // Create a vault entry
       const vaultId = Math.random().toString(36).slice(2) + Date.now().toString(36);
+      await storeHandle(vaultId, dirHandle);
       dispatch({ type: 'CREATE_FOLDER_VAULT', payload: { id: vaultId, name: dirHandle.name, color: '#888', folderPath: dirHandle.name } });
       dispatch({ type: 'IMPORT_NOTES', payload: { notes: importedNotes, folders: importedFolders } });
       dispatch({ type: 'SET_FOLDER_HANDLE', payload: true });

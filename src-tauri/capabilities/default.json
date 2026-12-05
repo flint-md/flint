@@ -4,6 +4,7 @@
   "description": "Capability for the main Flint window",
   "windows": ["main"],
   "permissions": [
-    "core:default"
+    "core:default",
+    "dialog:default"
   ]
 }
