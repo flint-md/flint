@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="public/flint-logo.png" alt="Flint logo" style="width: 15%; height: auto;">
+  <img src="public/flint-logo.png" alt="Flint logo" style="width: 10%; height: auto;">
   <br>
 
  ![Flint](https://img.shields.io/badge/version-2.0.2-amber?style=flat-square)
@@ -122,4 +122,12 @@ irm https://raw.githubusercontent.com/flint-md/flint/main/uninstall.ps1 | iex
 
 ## Star History
 
-[![RepoStars](https://repostars.dev/api/embed?repo=flint-md%2Fflint&theme=dark)](https://repostars.dev/?repos=flint-md%2Fflint&theme=dark)
+## Star History
+
+<a href="https://www.star-history.com/?repos=flint-md%2Fflint&type=date&logscale=&releases=&legend=bottom-right">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=flint-md/flint&type=date&theme=dark&logscale&legend=bottom-right" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=flint-md/flint&type=date&logscale&legend=bottom-right" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=flint-md/flint&type=date&logscale&legend=bottom-right" />
+ </picture>
+</a>
