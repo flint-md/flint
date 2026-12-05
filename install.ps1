@@ -69,7 +69,7 @@ function Ask-User($Prompt, $Default) {
 
 function Copy-DirectoryContents($Source, $Destination) {
   New-Item -ItemType Directory -Force -Path $Destination | Out-Null
-  $excludedNames = @("node_modules", "dist_electron", ".git", ".build", "venv", "__pycache__", ".vscode", "temp_asar", "electron_log.txt")
+  $excludedNames = @("node_modules", "dist_electron", "target", ".git", ".build", "venv", "__pycache__", ".vscode", "temp_asar", "electron_log.txt")
   Get-ChildItem -Force -LiteralPath $Source | ForEach-Object {
     if ($_.Name -in $excludedNames -or $_.Name.EndsWith(".pyc")) {
       return
@@ -83,10 +83,7 @@ Show-Banner
 # Step 1: Stop Running Instances First (so both binary updates & source builds don't hit file locks)
 Write-Step 1 "Checking for running Flint instances"
 $flintProcs = Get-Process -Name "Flint", "flint", "flint-desktop" -ErrorAction SilentlyContinue
-$electronProcs = Get-Process -Name "electron" -ErrorAction SilentlyContinue | Where-Object {
-  $_.Path -and ($_.Path -like "*$FlintHome*" -or $_.Path -like "*flint*")
-}
-$runningProcs = @($flintProcs) + @($electronProcs)
+$runningProcs = @($flintProcs)
 if ($runningProcs.Count -gt 0) {
   Write-Host "      Detected running Flint process. Gracefully stopping before update..." -ForegroundColor Yellow
   foreach ($p in $runningProcs) {
@@ -296,20 +293,13 @@ if ($NodeMajor -lt 18) {
 Write-Ok "Node.js v$NodeVersion"
 Write-Ok "npm v$((& npm -v).Trim())"
 
-# Step 3: Check Python
-Write-Step 3 "Checking Python for local AI capabilities"
-$PythonCmd = $null
-if (Test-Command "python") {
-  $PythonCmd = "python"
-} elseif (Test-Command "python3") {
-  $PythonCmd = "python3"
+# Step 3: Check Rust Toolchain
+Write-Step 3 "Checking Rust toolchain for Tauri build"
+if (-not (Test-Command "cargo") -or -not (Test-Command "rustc")) {
+  Fail "Rust (cargo/rustc) is required to build Flint from source. Install from https://rustup.rs"
 }
-
-if ($PythonCmd) {
-  Write-Ok "$((& $PythonCmd --version 2>&1).Trim())"
-} else {
-  Write-Warn "Python 3 was not detected. The note app will install, but local Python AI agent features will be disabled."
-}
+Write-Ok "$((& rustc --version 2>&1).Trim())"
+Write-Ok "$((& cargo --version 2>&1).Trim())"
 
 # Step 4: Prepare Source
 Write-Step 4 "Preparing source files"
@@ -321,7 +311,7 @@ if ($SourceDir -and (Test-Path (Join-Path $SourceDir "package.json"))) {
   $LocalSource = $SourceDir
 } elseif ($env:FLINT_SOURCE_DIR -and (Test-Path (Join-Path $env:FLINT_SOURCE_DIR "package.json"))) {
   $LocalSource = $env:FLINT_SOURCE_DIR
-} elseif ((Test-Path ".\package.json") -and (Test-Path ".\src") -and (Test-Path ".\electron") -and ((Get-Content ".\package.json" -Raw) -match '"name"\s*:\s*"flint"')) {
+} elseif ((Test-Path ".\package.json") -and (Test-Path ".\src") -and (Test-Path ".\src-tauri") -and ((Get-Content ".\package.json" -Raw) -match '"name"\s*:\s*"flint"')) {
   $LocalSource = (Get-Location).Path
 }
 
@@ -385,73 +375,22 @@ if (-not (Test-Path (Join-Path $BuildDir "dist\index.html"))) {
 }
 Write-Ok "Frontend build complete"
 
-# Step 6: Installing AI Agent
-Write-Step 6 "Installing AI agent & Python environment"
-if (-not $PythonCmd) {
-  Write-Warn "Python not found, skipping local agent installation."
-} else {
-  if (Ask-User "Install local AI agent (requires Python & Ollama support)?" "y") {
-    $AgentHome = Join-Path $FlintHome "agent"
-    $AgentApp = Join-Path $FlintApp "agent"
-    Remove-Item -Recurse -Force -LiteralPath $AgentHome, $AgentApp -ErrorAction SilentlyContinue
-    New-Item -ItemType Directory -Force -Path $AgentHome, $AgentApp | Out-Null
-    $BuildAgent = Join-Path $BuildDir "agent"
-    if (Test-Path $BuildAgent) {
-      Copy-Item -Path (Join-Path $BuildAgent "*") -Destination $AgentHome -Recurse -Force
-      Copy-Item -Path (Join-Path $BuildAgent "*") -Destination $AgentApp -Recurse -Force
-      Write-Ok "Agent files copied"
-
-      $AgentReqs = Join-Path $AgentHome "requirements.txt"
-      if (Test-Path $AgentReqs) {
-        Write-Host "      Setting up Python virtual environment ($FlintVenv)..."
-        & $PythonCmd -m venv $FlintVenv
-        $VenvPip = Join-Path $FlintVenv "Scripts\pip.exe"
-        $VenvPython = Join-Path $FlintVenv "Scripts\python.exe"
-        if (-not (Test-Path $VenvPip)) {
-          $VenvPip = Join-Path $FlintVenv "bin\pip"
-          $VenvPython = Join-Path $FlintVenv "bin\python"
-        }
-
-        Write-Host "      Installing Python requirements (flask, flask-cors, requests)..."
-        & $VenvPip install -q -r $AgentReqs
-        if ($LASTEXITCODE -ne 0) {
-          Write-Warn "Could not auto-install all Python requirements. You can install them manually via: $VenvPip install -r $AgentReqs"
-        } else {
-          # Verify health
-          try {
-            $testRes = (& $VenvPython -c "import flask, flask_cors, requests; print('OK')" 2>&1).Trim()
-            if ($testRes -eq "OK") {
-              Write-Ok "Agent dependencies installed & verified"
-            } else {
-              Write-Ok "Agent dependencies installed"
-            }
-          } catch {
-            Write-Ok "Agent dependencies installed"
-          }
-        }
-      }
-    } else {
-      Write-Warn "No agent directory found in source."
-    }
-  } else {
-    Write-Ok "Skipped AI agent installation"
-  }
+# Step 6: Building Tauri v2 Desktop Binary
+Write-Step 6 "Building Tauri v2 desktop binary"
+$ManifestPath = Join-Path $BuildDir "src-tauri\Cargo.toml"
+Write-Host "      Compiling Rust Tauri binary (this may take a few minutes on first build)..."
+& cargo build --release --manifest-path $ManifestPath
+if ($LASTEXITCODE -ne 0) {
+  Fail "Tauri Rust build failed."
 }
 
-# Step 7: Installing Desktop App
-Write-Step 7 "Configuring Electron desktop runtime"
-$InstallElectron = $true
-$ElectronCmd = Join-Path $FlintApp "node_modules\.bin\electron.cmd"
-if (Test-Path $ElectronCmd) {
-  if (-not (Ask-User "Electron runtime is already installed. Reinstall runtime?" "n")) {
-    $InstallElectron = $false
-    Write-Ok "Preserved existing Electron installation"
-  }
+$BuiltExe = Join-Path $BuildDir "src-tauri\target\release\flint.exe"
+if (-not (Test-Path $BuiltExe)) {
+  Fail "Tauri build did not produce $BuiltExe"
 }
 
-Copy-Item -LiteralPath (Join-Path $BuildDir "electron\main.cjs") -Destination (Join-Path $FlintApp "main.cjs") -Force
-Remove-Item -Recurse -Force -LiteralPath (Join-Path $FlintApp "dist") -ErrorAction SilentlyContinue
-Copy-Item -LiteralPath (Join-Path $BuildDir "dist") -Destination (Join-Path $FlintApp "dist") -Recurse -Force
+$TargetExe = Join-Path $FlintApp "Flint.exe"
+Copy-Item -LiteralPath $BuiltExe -Destination $TargetExe -Force
 
 $LogoIco = Join-Path $BuildDir "public\flint-logo.ico"
 if (Test-Path $LogoIco) {
@@ -486,37 +425,10 @@ if (Test-Path $UpdaterBat) {
   Copy-Item -LiteralPath $UpdaterBat -Destination (Join-Path $FlintHome "update.bat") -Force
 }
 Set-Content -LiteralPath (Join-Path $FlintHome ".version") -Value "source-$RepoBranch" -Encoding ASCII
+Write-Ok "Tauri v2 desktop binary ready"
 
-if ($InstallElectron) {
-  $DesktopPackage = @"
-{
-  "name": "flint-desktop",
-  "version": "2.1.0",
-  "private": true,
-  "main": "main.cjs",
-  "devDependencies": {
-    "electron": "^42.4.0"
-  }
-}
-"@
-  Set-Content -LiteralPath (Join-Path $FlintApp "package.json") -Value $DesktopPackage -Encoding UTF8
-  Push-Location $FlintApp
-  try {
-    Write-Host "      Downloading Electron runtime (may take 1-2 mins)..."
-    & npm install --omit=optional --loglevel=error
-    if ($LASTEXITCODE -ne 0) { Fail "Electron install failed." }
-  } finally {
-    Pop-Location
-  }
-}
-
-if (-not (Test-Path $ElectronCmd)) {
-  Fail "Electron was not installed. Flint must run as a desktop application."
-}
-Write-Ok "Electron runtime configured successfully"
-
-# Step 8: Creating Launchers & Shortcuts
-Write-Step 8 "Creating launchers, Start Menu shortcut, and PATH"
+# Step 7: Creating Launchers & Shortcuts
+Write-Step 7 "Creating launchers, Start Menu shortcut, and PATH"
 $Launcher = Join-Path $FlintBin "flint.cmd"
 $LauncherBody = @"
 @echo off
@@ -531,18 +443,14 @@ if /I "%~1"=="uninstall" (
   call "%FLINT_BIN%\flint-uninstall.cmd" %2 %3 %4 %5 %6 %7 %8 %9
   exit /b %ERRORLEVEL%
 )
-if /I "%~1"=="agent" (
-  call "%FLINT_BIN%\flint-agent.cmd" %2 %3 %4 %5 %6 %7 %8 %9
-  exit /b %ERRORLEVEL%
-)
 if /I "%~1"=="version" goto :show_version
 if /I "%~1"=="--version" goto :show_version
 if /I "%~1"=="-v" goto :show_version
-if not exist "%FLINT_APP%\node_modules\.bin\electron.cmd" (
-  echo Flint desktop runtime is missing. Reinstall with: irm https://raw.githubusercontent.com/$RepoOwner/$RepoName/$RepoBranch/install.ps1 ^| iex 1>&2
+if not exist "%FLINT_APP%\Flint.exe" (
+  echo Flint desktop binary is missing. Reinstall with: irm https://raw.githubusercontent.com/$RepoOwner/$RepoName/$RepoBranch/install.ps1 ^| iex 1>&2
   exit /b 1
 )
-"%FLINT_APP%\node_modules\.bin\electron.cmd" "%FLINT_APP%" %*
+start "" "%FLINT_APP%\Flint.exe" %*
 exit /b 0
 :show_version
 if exist "%FLINT_HOME%\.version" (
@@ -553,25 +461,6 @@ if exist "%FLINT_HOME%\.version" (
 exit /b 0
 "@
 Set-Content -LiteralPath $Launcher -Value $LauncherBody -Encoding ASCII
-
-$VenvPython = Join-Path $FlintVenv "Scripts\python.exe"
-if (-not (Test-Path $VenvPython)) {
-  $VenvPython = Join-Path $FlintVenv "bin\python"
-}
-if (-not (Test-Path $VenvPython)) {
-  $VenvPython = if ($PythonCmd) { $PythonCmd } else { "python" }
-}
-
-$AgentLauncher = Join-Path $FlintBin "flint-agent.cmd"
-$AgentLauncherBody = @"
-@echo off
-if not exist "$VenvPython" (
-  echo Python environment is missing. Reinstall Flint. 1>&2
-  exit /b 1
-)
-"$VenvPython" "$AgentHome\agent.py" %*
-"@
-Set-Content -LiteralPath $AgentLauncher -Value $AgentLauncherBody -Encoding ASCII
 
 # Create updater command wrapper
 $UpdateLauncher = Join-Path $FlintBin "flint-update.cmd"
@@ -652,9 +541,6 @@ Write-Host "  Launch Flint:" -ForegroundColor White
 Write-Host "    - From Start Menu: Search for 'Flint'"
 Write-Host "    - From Terminal:   flint"
 Write-Host "    - Direct Launcher: $Launcher"
-Write-Host ""
-Write-Host "  AI Agent Launcher (Optional):" -ForegroundColor White
-Write-Host "    - flint-agent"
 Write-Host ""
 Write-Host "  To uninstall anytime:" -ForegroundColor White
 Write-Host "    - Terminal Command: flint-uninstall"

@@ -149,20 +149,13 @@ check_node() {
   ok "npm $(npm -v)"
 }
 
-check_python() {
-  step 2 "Checking Python for local AI capabilities"
-  PYTHON_CMD=""
-  if have python3; then
-    PYTHON_CMD="python3"
-  elif have python; then
-    PYTHON_CMD="python"
+check_rust() {
+  step 2 "Checking Rust toolchain for Tauri build"
+  if ! have cargo || ! have rustc; then
+    fail "Rust (cargo/rustc) is required to build Flint from source. Install from https://rustup.rs"
   fi
-
-  if [ -z "$PYTHON_CMD" ]; then
-    warn "Python 3 was not detected. The note app will install, but local Python AI agent features will be disabled."
-  else
-    ok "$($PYTHON_CMD --version 2>&1)"
-  fi
+  ok "$(rustc --version)"
+  ok "$(cargo --version)"
 }
 
 try_binary_install() {
@@ -237,15 +230,6 @@ case "\${1:-}" in
   uninstall)
     shift
     exec "\$FLINT_BIN/flint-uninstall" "\$@"
-    ;;
-  agent)
-    shift
-    if [ -x "\$FLINT_BIN/flint-agent" ]; then
-      exec "\$FLINT_BIN/flint-agent" "\$@"
-    else
-      echo "Flint AI agent is not installed." >&2
-      exit 1
-    fi
     ;;
   version|--version|-v)
     if [ -f "\$FLINT_HOME/.version" ]; then
@@ -348,12 +332,11 @@ LAUNCHER
 
 stop_running_instances() {
   step 3 "Checking for running Flint instances"
-  if pkill -0 -f "Flint.AppImage" 2>/dev/null || pkill -0 -f "flint-desktop" 2>/dev/null || pkill -0 -f "electron.*flint" 2>/dev/null; then
+  if pkill -0 -f "Flint.AppImage" 2>/dev/null || pkill -0 -f "flint-desktop" 2>/dev/null || pkill -0 -x "flint" 2>/dev/null; then
     say "      Closing running Flint instances to prevent file lock conflicts..."
     pkill -f "Flint.AppImage" 2>/dev/null || true
     pkill -f "flint-desktop" 2>/dev/null || true
-    pkill -f "electron.*flint" 2>/dev/null || true
-    pkill -f "agent.py" 2>/dev/null || true
+    pkill -x "flint" 2>/dev/null || true
     sleep 1
     ok "Running instances stopped"
   else
@@ -369,7 +352,7 @@ resolve_source() {
     local_dir="$LOCAL_SOURCE_OVERRIDE"
   elif [ -n "${FLINT_SOURCE_DIR:-}" ] && [ -f "$FLINT_SOURCE_DIR/package.json" ]; then
     local_dir="$FLINT_SOURCE_DIR"
-  elif [ -f "./package.json" ] && [ -d "./src" ] && [ -d "./electron" ] && grep -q '"name"[[:space:]]*:[[:space:]]*"flint"' ./package.json; then
+  elif [ -f "./package.json" ] && [ -d "./src" ] && [ -d "./src-tauri" ] && grep -q '"name"[[:space:]]*:[[:space:]]*"flint"' ./package.json; then
     local_dir="$(pwd)"
   fi
 
@@ -381,7 +364,7 @@ resolve_source() {
     mkdir -p "$FLINT_SOURCE_CACHE"
     (
       cd "$local_dir"
-      tar --exclude='./node_modules' --exclude='./dist_electron' --exclude='./.git' --exclude='./venv' --exclude='./__pycache__' -cf - .
+      tar --exclude='./node_modules' --exclude='./dist_electron' --exclude='./src-tauri/target' --exclude='./.git' --exclude='./venv' --exclude='./__pycache__' -cf - .
     ) | (
       cd "$FLINT_SOURCE_CACHE"
       tar -xf -
@@ -418,7 +401,7 @@ build_frontend() {
   mkdir -p "$BUILD_DIR"
   (
     cd "$FLINT_SOURCE_CACHE"
-    tar --exclude='./node_modules' --exclude='./dist_electron' --exclude='./.git' --exclude='./venv' -cf - .
+    tar --exclude='./node_modules' --exclude='./dist_electron' --exclude='./src-tauri/target' --exclude='./.git' --exclude='./venv' -cf - .
   ) | (
     cd "$BUILD_DIR"
     tar -xf -
@@ -444,73 +427,20 @@ build_frontend() {
   ok "Frontend build complete"
 }
 
-install_agent() {
-  step 6 "Installing AI agent & Python environment"
-  
-  if [ -z "${PYTHON_CMD:-}" ]; then
-    warn "Python not found, skipping agent installation."
-    return
-  fi
-
-  if ! ask "Install local AI agent (requires Python & Ollama support)?" "y"; then
-    ok "Skipped AI agent installation"
-    return
-  fi
-
-  mkdir -p "$FLINT_HOME/agent" "$FLINT_APP/agent"
-  if [ -d "$BUILD_DIR/agent" ]; then
-    rm -rf "$FLINT_HOME/agent" "$FLINT_APP/agent"
-    mkdir -p "$FLINT_HOME/agent" "$FLINT_APP/agent"
-    cp -R "$BUILD_DIR/agent/." "$FLINT_HOME/agent/"
-    cp -R "$BUILD_DIR/agent/." "$FLINT_APP/agent/"
-    ok "Agent files copied"
-  else
-    warn "No agent directory found in source."
-    return
-  fi
-
-  if [ -f "$FLINT_HOME/agent/requirements.txt" ]; then
-    say "      Creating Python virtual environment ($FLINT_VENV)..."
-    "$PYTHON_CMD" -m venv "$FLINT_VENV" || { warn "Failed to create venv. Using system pip."; FLINT_VENV=""; }
-    
-    local pip_cmd
-    local python_bin
-    if [ -n "$FLINT_VENV" ]; then
-      pip_cmd="$FLINT_VENV/bin/pip"
-      python_bin="$FLINT_VENV/bin/python"
-    else
-      pip_cmd="$PYTHON_CMD -m pip install --user"
-      python_bin="$PYTHON_CMD"
-    fi
-
-    say "      Installing Python requirements (flask, flask-cors, requests)..."
-    $pip_cmd install -q -r "$FLINT_HOME/agent/requirements.txt" || warn "Could not install all Python packages. Install manually via: $pip_cmd install -r $FLINT_HOME/agent/requirements.txt"
-    
-    if $python_bin -c "import flask, flask_cors, requests" 2>/dev/null; then
-      ok "Agent dependencies installed & verified"
-    else
-      ok "Agent dependencies installed"
-    fi
-  fi
-}
-
 install_desktop_app() {
-  step 7 "Configuring Electron desktop runtime"
-  
-  local install_electron=true
-  if [ -x "$FLINT_APP/node_modules/.bin/electron" ]; then
-    if ask "Electron runtime is already installed. Reinstall runtime?" "n"; then
-      install_electron=true
-    else
-      install_electron=false
-      ok "Preserved existing Electron installation"
-    fi
-  fi
+  step 6 "Building Tauri v2 desktop binary"
 
-  cp "$BUILD_DIR/electron/main.cjs" "$FLINT_APP/main.cjs"
-  rm -rf "$FLINT_APP/dist"
-  cp -R "$BUILD_DIR/dist" "$FLINT_APP/dist"
-  
+  cd "$BUILD_DIR"
+  say "      Compiling Rust Tauri binary (this may take a few minutes on first build)..."
+  cargo build --release --manifest-path "$BUILD_DIR/src-tauri/Cargo.toml"
+
+  local built_bin="$BUILD_DIR/src-tauri/target/release/flint"
+  [ -x "$built_bin" ] || fail "Tauri build failed: $built_bin not found."
+
+  rm -rf "$FLINT_APP/node_modules" "$FLINT_APP/dist" "$FLINT_APP/main.cjs" "$FLINT_APP/package.json" 2>/dev/null || true
+  cp -f "$built_bin" "$FLINT_APP/flint"
+  chmod +x "$FLINT_APP/flint"
+
   # Copy logo assets
   [ -f "$BUILD_DIR/public/flint-logo.png" ] && cp "$BUILD_DIR/public/flint-logo.png" "$FLINT_APP/icon.png"
   [ -f "$BUILD_DIR/public/flint-logo.png" ] && cp "$BUILD_DIR/public/flint-logo.png" "$FLINT_APP/flint-logo.png"
@@ -523,30 +453,11 @@ install_desktop_app() {
     cp "$FLINT_APP/icon.png" "$HOME/.local/share/pixmaps/flint.png" 2>/dev/null || true
     cp "$FLINT_APP/icon.png" "$HOME/.local/share/pixmaps/flint-desktop.png" 2>/dev/null || true
 
-    # Generate icons across all standard resolutions
-    if have python3; then
-      python3 -c "
-import os
-from PIL import Image
-try:
-    img = Image.open('$FLINT_APP/icon.png')
-    base = os.path.expanduser('~/.local/share/icons/hicolor')
-    for s in [16, 24, 32, 48, 64, 128, 256, 512]:
-        d = os.path.join(base, f'{s}x{s}', 'apps')
-        os.makedirs(d, exist_ok=True)
-        r = img.resize((s, s), Image.Resampling.LANCZOS)
-        r.save(os.path.join(d, 'flint.png'))
-        r.save(os.path.join(d, 'flint-desktop.png'))
-except Exception:
-    pass
-" 2>/dev/null || true
-    else
-      for s in 16 24 32 48 64 128 256 512; do
-        mkdir -p "$HOME/.local/share/icons/hicolor/${s}x${s}/apps" 2>/dev/null || true
-        cp "$FLINT_APP/icon.png" "$HOME/.local/share/icons/hicolor/${s}x${s}/apps/flint.png" 2>/dev/null || true
-        cp "$FLINT_APP/icon.png" "$HOME/.local/share/icons/hicolor/${s}x${s}/apps/flint-desktop.png" 2>/dev/null || true
-      done
-    fi
+    for s in 16 24 32 48 64 128 256 512; do
+      mkdir -p "$HOME/.local/share/icons/hicolor/${s}x${s}/apps" 2>/dev/null || true
+      cp "$FLINT_APP/icon.png" "$HOME/.local/share/icons/hicolor/${s}x${s}/apps/flint.png" 2>/dev/null || true
+      cp "$FLINT_APP/icon.png" "$HOME/.local/share/icons/hicolor/${s}x${s}/apps/flint-desktop.png" 2>/dev/null || true
+    done
 
     if command -v gtk-update-icon-cache >/dev/null 2>&1; then
       gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
@@ -569,33 +480,14 @@ except Exception:
     chmod +x "$FLINT_HOME/update.sh"
   fi
   printf "source-%s\n" "$REPO_BRANCH" > "$FLINT_HOME/.version"
-
-  cat > "$FLINT_APP/package.json" <<'JSON'
-{
-  "name": "flint-desktop",
-  "version": "2.1.0",
-  "private": true,
-  "main": "main.cjs",
-  "devDependencies": {
-    "electron": "^42.4.0"
-  }
-}
-JSON
-
-  if [ "$install_electron" = true ]; then
-    say "      Downloading Electron runtime (may take 1-2 mins)..."
-    cd "$FLINT_APP"
-    npm install --omit=optional --loglevel=error
-    [ -x "$FLINT_APP/node_modules/.bin/electron" ] || fail "Electron was not installed."
-  fi
-  ok "Electron desktop runtime ready"
+  ok "Tauri v2 desktop binary ready"
 }
 
 register_cli_commands() {
   local local_bin="$HOME/.local/bin"
   mkdir -p "$local_bin" 2>/dev/null || true
   if [ -d "$local_bin" ]; then
-    for cmd in flint flint-update flint-uninstall flint-agent; do
+    for cmd in flint flint-update flint-uninstall; do
       if [ -x "$FLINT_BIN/$cmd" ]; then
         ln -sf "$FLINT_BIN/$cmd" "$local_bin/$cmd"
       fi
@@ -643,10 +535,6 @@ case "\${1:-}" in
     shift
     exec "\$FLINT_BIN/flint-uninstall" "\$@"
     ;;
-  agent)
-    shift
-    exec "\$FLINT_BIN/flint-agent" "\$@"
-    ;;
   version|--version|-v)
     if [ -f "\$FLINT_HOME/.version" ]; then
       cat "\$FLINT_HOME/.version"
@@ -657,29 +545,13 @@ case "\${1:-}" in
     ;;
 esac
 
-if [ ! -x "\$FLINT_APP/node_modules/.bin/electron" ]; then
-  echo "Flint desktop runtime is missing. Reinstall with: curl -fsSL https://raw.githubusercontent.com/${REPO_OWNER}/${REPO_NAME}/${REPO_BRANCH}/install.sh | bash" >&2
+if [ ! -x "\$FLINT_APP/flint" ]; then
+  echo "Flint desktop binary is missing. Reinstall with: curl -fsSL https://raw.githubusercontent.com/${REPO_OWNER}/${REPO_NAME}/${REPO_BRANCH}/install.sh | bash" >&2
   exit 1
 fi
-exec "\$FLINT_APP/node_modules/.bin/electron" "\$FLINT_APP" "\$@"
+exec "\$FLINT_APP/flint" "\$@"
 LAUNCHER
   chmod +x "$FLINT_BIN/flint"
-
-  local agent_python
-  if [ -f "$FLINT_VENV/bin/python3" ]; then
-    agent_python="$FLINT_VENV/bin/python3"
-  elif [ -f "$FLINT_VENV/bin/python" ]; then
-    agent_python="$FLINT_VENV/bin/python"
-  else
-    agent_python="python3"
-  fi
-
-  cat > "$FLINT_BIN/flint-agent" <<AGENT
-#!/usr/bin/env bash
-set -e
-exec "$agent_python" "$FLINT_HOME/agent/agent.py" "\$@"
-AGENT
-  chmod +x "$FLINT_BIN/flint-agent"
 
   # Updater & Uninstaller CLI wrappers
   cat > "$FLINT_BIN/flint-update" <<LAUNCHER
@@ -792,11 +664,10 @@ main() {
   fi
 
   check_node
-  check_python
+  check_rust
   resolve_source
   prepare_install_dir
   build_frontend
-  install_agent
   install_desktop_app
   create_launchers
   cleanup
@@ -810,9 +681,6 @@ main() {
   say "    - From app launcher: Search for 'Flint'"
   say "    - From terminal:     flint"
   say "    - Direct executable: $FLINT_BIN/flint"
-  say ""
-  say "  AI Agent Launcher (Optional):"
-  say "    - flint-agent"
   say ""
   say "  To uninstall anytime:"
   say "    - Terminal command:  flint-uninstall"

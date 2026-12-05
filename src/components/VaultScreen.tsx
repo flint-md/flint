@@ -4,6 +4,7 @@ import { Plus, Trash2, Lock, FolderOpen, Folder, AlertCircle } from 'lucide-reac
 import { FlintLogo, FlintLogoLarge } from './FlintLogo';
 import {
   isFileSystemSupported,
+  pickVaultDirectory,
   readAllMarkdownFiles,
   storeHandle,
   requestPermission,
@@ -44,7 +45,11 @@ export function VaultScreen() {
       }
 
       // Show folder picker
-      const dirHandle = await window.showDirectoryPicker!();
+      const dirHandle = await pickVaultDirectory();
+      if (!dirHandle) {
+        setLoading(false);
+        return;
+      }
       const vaultName = dirHandle.name;
 
       // Check permission

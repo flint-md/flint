@@ -56,8 +56,7 @@ fi
 echo -e "${CYAN}[1/3] Closing running Flint processes...${NC}"
 pkill -f "Flint.AppImage" 2>/dev/null || true
 pkill -f "flint-desktop" 2>/dev/null || true
-pkill -f "electron.*flint" 2>/dev/null || true
-pkill -f "agent.py" 2>/dev/null || true
+pkill -x "flint" 2>/dev/null || true
 sleep 1
 echo "      OK  Ready for update"
 
