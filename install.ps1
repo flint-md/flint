@@ -166,15 +166,38 @@ function Try-BinaryInstall {
 
     $InstalledExe = Join-Path $FlintApp $ExeFile.Name
 
-    # Create flint.cmd launcher
+    # Create flint.cmd launcher with subcommands
     $Launcher = Join-Path $FlintBin "flint.cmd"
     $LauncherBody = @"
 @echo off
+set "FLINT_HOME=$FlintHome"
+set "FLINT_BIN=$FlintBin"
+if /I "%~1"=="update" (
+  shift
+  call "%FLINT_BIN%\flint-update.cmd" %2 %3 %4 %5 %6 %7 %8 %9
+  exit /b %ERRORLEVEL%
+)
+if /I "%~1"=="uninstall" (
+  shift
+  call "%FLINT_BIN%\flint-uninstall.cmd" %2 %3 %4 %5 %6 %7 %8 %9
+  exit /b %ERRORLEVEL%
+)
+if /I "%~1"=="version" goto :show_version
+if /I "%~1"=="--version" goto :show_version
+if /I "%~1"=="-v" goto :show_version
 if not exist "$InstalledExe" (
   echo Flint desktop binary is missing. Reinstall with: irm https://raw.githubusercontent.com/$RepoOwner/$RepoName/$RepoBranch/install.ps1 ^| iex 1>&2
   exit /b 1
 )
 start "" "$InstalledExe" %*
+exit /b 0
+:show_version
+if exist "%FLINT_HOME%\.version" (
+  type "%FLINT_HOME%\.version"
+) else (
+  echo unknown
+)
+exit /b 0
 "@
     Set-Content -LiteralPath $Launcher -Value $LauncherBody -Encoding ASCII
 
@@ -497,12 +520,37 @@ Write-Step 8 "Creating launchers, Start Menu shortcut, and PATH"
 $Launcher = Join-Path $FlintBin "flint.cmd"
 $LauncherBody = @"
 @echo off
+set "FLINT_HOME=$FlintHome"
+set "FLINT_BIN=$FlintBin"
 set "FLINT_APP=$FlintApp"
+if /I "%~1"=="update" (
+  call "%FLINT_BIN%\flint-update.cmd" %2 %3 %4 %5 %6 %7 %8 %9
+  exit /b %ERRORLEVEL%
+)
+if /I "%~1"=="uninstall" (
+  call "%FLINT_BIN%\flint-uninstall.cmd" %2 %3 %4 %5 %6 %7 %8 %9
+  exit /b %ERRORLEVEL%
+)
+if /I "%~1"=="agent" (
+  call "%FLINT_BIN%\flint-agent.cmd" %2 %3 %4 %5 %6 %7 %8 %9
+  exit /b %ERRORLEVEL%
+)
+if /I "%~1"=="version" goto :show_version
+if /I "%~1"=="--version" goto :show_version
+if /I "%~1"=="-v" goto :show_version
 if not exist "%FLINT_APP%\node_modules\.bin\electron.cmd" (
   echo Flint desktop runtime is missing. Reinstall with: irm https://raw.githubusercontent.com/$RepoOwner/$RepoName/$RepoBranch/install.ps1 ^| iex 1>&2
   exit /b 1
 )
 "%FLINT_APP%\node_modules\.bin\electron.cmd" "%FLINT_APP%" %*
+exit /b 0
+:show_version
+if exist "%FLINT_HOME%\.version" (
+  type "%FLINT_HOME%\.version"
+) else (
+  echo unknown
+)
+exit /b 0
 "@
 Set-Content -LiteralPath $Launcher -Value $LauncherBody -Encoding ASCII
 

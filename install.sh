@@ -221,11 +221,42 @@ try_binary_install() {
   rm -rf "$FLINT_APP/node_modules" "$FLINT_APP/dist" "$FLINT_APP/main.cjs" "$FLINT_APP/package.json" 2>/dev/null || true
   mv -f "$FLINT_APP/Flint.AppImage.tmp" "$FLINT_APP/Flint.AppImage"
 
-  # Create launcher with automatic FUSE fallback
+  # Create launcher with subcommands + automatic FUSE fallback
   cat > "$FLINT_BIN/flint" <<LAUNCHER
 #!/usr/bin/env bash
 set -e
+FLINT_HOME="\${FLINT_HOME:-$FLINT_HOME}"
+FLINT_BIN="\${FLINT_BIN:-$FLINT_BIN}"
 APPIMAGE="$FLINT_APP/Flint.AppImage"
+
+case "\${1:-}" in
+  update)
+    shift
+    exec "\$FLINT_BIN/flint-update" "\$@"
+    ;;
+  uninstall)
+    shift
+    exec "\$FLINT_BIN/flint-uninstall" "\$@"
+    ;;
+  agent)
+    shift
+    if [ -x "\$FLINT_BIN/flint-agent" ]; then
+      exec "\$FLINT_BIN/flint-agent" "\$@"
+    else
+      echo "Flint AI agent is not installed." >&2
+      exit 1
+    fi
+    ;;
+  version|--version|-v)
+    if [ -f "\$FLINT_HOME/.version" ]; then
+      cat "\$FLINT_HOME/.version"
+    else
+      echo "unknown"
+    fi
+    exit 0
+    ;;
+esac
+
 if [ ! -x "\$APPIMAGE" ]; then
   echo "Flint binary is missing. Reinstall with: curl -fsSL https://raw.githubusercontent.com/${REPO_OWNER}/${REPO_NAME}/${REPO_BRANCH}/install.sh | bash" >&2
   exit 1
@@ -309,17 +340,9 @@ LAUNCHER
 
   [ -n "$latest_tag" ] && printf "%s\n" "$latest_tag" > "$FLINT_HOME/.version"
 
-  case ":$PATH:" in
-    *":$FLINT_BIN:"*) ok "Command available as flint" ;;
-    *)
-      if ! grep -q "$FLINT_BIN" "$HOME/.profile" 2>/dev/null; then
-        printf '\n# Flint\nexport PATH="$HOME/.flint/bin:$PATH"\n' >> "$HOME/.profile"
-      fi
-      ok "Added $FLINT_BIN to PATH"
-      ;;
-  esac
+  register_cli_commands
 
-  ok "Pre-packaged binary installed (${latest_tag:-latest})! Run 'flint-update' anytime to update."
+  ok "Pre-packaged binary installed (${latest_tag:-latest})! Run 'flint', 'flint update', or 'flint-update' anytime."
   return 0
 }
 
@@ -568,13 +591,72 @@ JSON
   ok "Electron desktop runtime ready"
 }
 
+register_cli_commands() {
+  local local_bin="$HOME/.local/bin"
+  mkdir -p "$local_bin" 2>/dev/null || true
+  if [ -d "$local_bin" ]; then
+    for cmd in flint flint-update flint-uninstall flint-agent; do
+      if [ -x "$FLINT_BIN/$cmd" ]; then
+        ln -sf "$FLINT_BIN/$cmd" "$local_bin/$cmd"
+      fi
+    done
+    ok "Linked CLI commands into $local_bin (flint, flint-update, flint-uninstall)"
+  fi
+
+  case ":$PATH:" in
+    *":$FLINT_BIN:"*|*":$local_bin:"*)
+      ok "Commands available on PATH (flint, flint update, flint-update)"
+      ;;
+    *)
+      for rc_file in "$HOME/.profile" "$HOME/.bashrc" "$HOME/.zshrc"; do
+        if [ -f "$rc_file" ] && ! grep -q "$FLINT_BIN" "$rc_file" 2>/dev/null; then
+          printf '\n# Flint\nexport PATH="%s:$PATH"\n' "$FLINT_BIN" >> "$rc_file"
+        fi
+      done
+      if [ -d "$HOME/.config/fish" ] || have fish; then
+        mkdir -p "$HOME/.config/fish" 2>/dev/null || true
+        if ! grep -q "$FLINT_BIN" "$HOME/.config/fish/config.fish" 2>/dev/null; then
+          printf '\n# Flint\nfish_add_path "%s"\n' "$FLINT_BIN" >> "$HOME/.config/fish/config.fish" 2>/dev/null || true
+        fi
+      fi
+      ok "Added $FLINT_BIN to shell PATH"
+      ;;
+  esac
+}
+
 create_launchers() {
   step 8 "Creating launchers, desktop entries, and PATH"
 
   cat > "$FLINT_BIN/flint" <<LAUNCHER
 #!/usr/bin/env bash
 set -e
+FLINT_HOME="\${FLINT_HOME:-$FLINT_HOME}"
+FLINT_BIN="\${FLINT_BIN:-$FLINT_BIN}"
 FLINT_APP="$FLINT_APP"
+
+case "\${1:-}" in
+  update)
+    shift
+    exec "\$FLINT_BIN/flint-update" "\$@"
+    ;;
+  uninstall)
+    shift
+    exec "\$FLINT_BIN/flint-uninstall" "\$@"
+    ;;
+  agent)
+    shift
+    exec "\$FLINT_BIN/flint-agent" "\$@"
+    ;;
+  version|--version|-v)
+    if [ -f "\$FLINT_HOME/.version" ]; then
+      cat "\$FLINT_HOME/.version"
+    else
+      echo "unknown"
+    fi
+    exit 0
+    ;;
+esac
+
 if [ ! -x "\$FLINT_APP/node_modules/.bin/electron" ]; then
   echo "Flint desktop runtime is missing. Reinstall with: curl -fsSL https://raw.githubusercontent.com/${REPO_OWNER}/${REPO_NAME}/${REPO_BRANCH}/install.sh | bash" >&2
   exit 1
@@ -649,17 +731,7 @@ DESKTOP
     ok "Application menu entry created"
   fi
 
-  case ":$PATH:" in
-    *":$FLINT_BIN:"*) ok "Command available as flint" ;;
-    *)
-      if ! grep -q "$FLINT_BIN" "$HOME/.profile" 2>/dev/null; then
-        printf '\n# Flint\nexport PATH="$HOME/.flint/bin:$PATH"\n' >> "$HOME/.profile"
-        warn "Added $FLINT_BIN to PATH in ~/.profile. Open a new terminal or run: export PATH=\"$FLINT_BIN:\$PATH\""
-      else
-        ok "PATH already contains $FLINT_BIN"
-      fi
-      ;;
-  esac
+  register_cli_commands
 }
 
 cleanup() {
