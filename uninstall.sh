@@ -84,10 +84,11 @@ echo -e "${CYAN}[3/4] Removing system commands and PATH entries...${NC}"
 if [ -L "/usr/local/bin/flint" ] || [ -f "/usr/local/bin/flint" ]; then
   rm -f "/usr/local/bin/flint" 2>/dev/null || sudo rm -f "/usr/local/bin/flint" 2>/dev/null || true
 fi
-rm -f "$FLINT_HOME/bin/flint" "$FLINT_HOME/bin/flint-agent" "$FLINT_HOME/bin/flint-uninstall" 2>/dev/null || true
+rm -f "$FLINT_HOME/bin/flint" "$FLINT_HOME/bin/flint-agent" "$FLINT_HOME/bin/flint-update" "$FLINT_HOME/bin/flint-uninstall" 2>/dev/null || true
+rm -f "$HOME/.local/bin/flint" "$HOME/.local/bin/flint-agent" "$HOME/.local/bin/flint-update" "$HOME/.local/bin/flint-uninstall" 2>/dev/null || true
 
 # Clean PATH entries from common shell rc files
-for rc_file in "$HOME/.profile" "$HOME/.bashrc" "$HOME/.zshrc"; do
+for rc_file in "$HOME/.profile" "$HOME/.bashrc" "$HOME/.zshrc" "$HOME/.config/fish/config.fish"; do
   if [ -f "$rc_file" ] && grep -q "\.flint/bin" "$rc_file"; then
     sed -i '/\.flint\/bin/d' "$rc_file" 2>/dev/null || true
     sed -i '/# Flint/d' "$rc_file" 2>/dev/null || true
