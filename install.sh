@@ -126,7 +126,7 @@ print_header() {
   say "${CYAN}  ██╔══╝  ██║     ██║██║╚██╗██║   ██║   ${NC}"
   say "${CYAN}  ██║     ███████╗██║██║ ╚████║   ██║   ${NC}"
   say "${CYAN}  ╚═╝     ╚══════╝╚═╝╚═╝  ╚═══╝   ╚═╝   ${NC}"
-  say "  ${DIM}Flint Desktop Installer v2.1.0${NC}"
+  say "  ${DIM}Flint Desktop Installer v2.1.1${NC}"
   say "  Local-first knowledge base with AI"
   say ""
 }

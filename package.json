@@ -2,7 +2,7 @@
   "name": "flint",
   "productName": "Flint",
   "description": "Local AI Knowledge Base",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "author": "flint-md <maintainers@flint-md.org>",
   "private": true,
   "type": "module",
