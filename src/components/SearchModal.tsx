@@ -7,7 +7,6 @@ export function SearchModal() {
   const { t } = useTranslation();
   const { state, dispatch } = useStore();
   const [query, setQuery] = useState('');
-  const [idx, setIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => { inputRef.current?.focus(); }, []);
@@ -15,8 +14,6 @@ export function SearchModal() {
   const results = query.trim()
     ? state.notes.filter(n => n.title.toLowerCase().includes(query.toLowerCase()) || n.content.toLowerCase().includes(query.toLowerCase()))
     : [];
-
-  useEffect(() => { setIdx(0); }, [query]);
 
   return (
     <div 
