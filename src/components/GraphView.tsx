@@ -1,23 +1,96 @@
 import { useEffect, useRef, useCallback, useState } from 'react';
 import { useStore } from '../store';
-import { FlintLogo } from './FlintLogo';
-import { X, ZoomIn, ZoomOut, RotateCcw, Play, Pause, Search, Palette } from 'lucide-react';
+import {
+  X,
+  ZoomIn,
+  ZoomOut,
+  RotateCcw,
+  Play,
+  Pause,
+  Search,
+  Settings,
+  ChevronDown,
+  ChevronRight,
+  Plus,
+  Trash2,
+  Sparkles
+} from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
-interface GNode { id: string; title: string; x: number; y: number; vx: number; vy: number; conns: number; group: string; }
-interface GEdge { from: string; to: string; }
+type NodeKind = 'note' | 'tag' | 'unresolved';
 
-function graphColorKey(vaultId: string | null) {
-  return `flint-graph-colors-${vaultId || 'default'}`;
+interface GNode {
+  id: string;
+  title: string;
+  kind: NodeKind;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  conns: number;
+  group: string;
+  tags: string[];
+  createdAt: number;
+  hoverAlpha: number;
 }
+
+interface GEdge {
+  from: string;
+  to: string;
+  hoverAlpha: number;
+}
+
+interface ColorGroupRule {
+  id: string;
+  query: string;
+  color: string;
+}
+
+const DEFAULT_GROUP_COLORS = ['#fb464c', '#e9973f', '#e0de71', '#44cf6e', '#53dfdd', '#3b82f6', '#a882ff'];
+
+function graphSettingsKey(vaultId: string | null) {
+  return `flint-graph-settings-v3-${vaultId || 'default'}`;
+}
+
+interface GraphSettingsState {
+  showTags: boolean;
+  showOrphans: boolean;
+  showUnresolved: boolean;
+  showArrows: boolean;
+  textFadeThreshold: number;
+  nodeSize: number;
+  linkThickness: number;
+  centerForce: number;
+  repelForce: number;
+  linkForce: number;
+  linkDistance: number;
+  colorGroups: ColorGroupRule[];
+}
+
+const DEFAULT_SETTINGS: GraphSettingsState = {
+  showTags: false,
+  showOrphans: true,
+  showUnresolved: false,
+  showArrows: false,
+  textFadeThreshold: 0,
+  nodeSize: 1,
+  linkThickness: 1,
+  centerForce: 0.6,
+  repelForce: 6,
+  linkForce: 0.8,
+  linkDistance: 130,
+  colorGroups: [],
+};
 
 export function GraphView() {
   const { t } = useTranslation();
-  const { state, dispatch } = useStore();
+  const { state, dispatch, createNote } = useStore();
   const canvasRef = useRef<HTMLCanvasElement>(null);
+
   const nodesRef = useRef<GNode[]>([]);
   const edgesRef = useRef<GEdge[]>([]);
   const dragRef = useRef<string | null>(null);
+  const dragStartRef = useRef({ x: 0, y: 0 });
   const wasDragRef = useRef(false);
   const panRef = useRef({ x: 0, y: 0, dragging: false, sx: 0, sy: 0 });
   const zoomRef = useRef(1);
@@ -25,115 +98,202 @@ export function GraphView() {
   const physicsRef = useRef(true);
   const hoverRef = useRef<string | null>(null);
   const selectedRef = useRef<string | null>(null);
-  const groupTargetRef = useRef<Record<string, { x: number; y: number }>>({});
   const sizeRef = useRef({ w: 0, h: 0 });
-  const bloomRef = useRef<Map<string, { start: number; angle: number; magnitude: number; duration: number }>>(new Map());
-  const bloomStartRef = useRef(0);
+
+  // Timelapse / entry animation state
+  const timelapseRef = useRef<{ active: boolean; startTime: number; duration: number }>({
+    active: false,
+    startTime: 0,
+    duration: 3200,
+  });
+
+  const [isPhysicsRunning, setIsPhysicsRunning] = useState(true);
   const [graphStats, setGraphStats] = useState({ nodes: 0, edges: 0 });
+  const [showControls, setShowControls] = useState(false);
+  const [openSections, setOpenSections] = useState({
+    filters: true,
+    groups: false,
+    display: true,
+    forces: false,
+  });
+
   const [filterQuery, setFilterQuery] = useState('');
-  const [depthFilter, setDepthFilter] = useState(0);
-  const [showAllLabels, setShowAllLabels] = useState(false);
-  const [nodeScale, setNodeScale] = useState(2.5);
-  const [linkDistance, setLinkDistance] = useState(320);
-  const [centerForce, setCenterForce] = useState(0.0020);
-  const [groupPull, setGroupPull] = useState(0.006);
-  const [groupSpread, setGroupSpread] = useState(280);
-  const [groupColors, setGroupColors] = useState<Record<string, string>>({});
-  const [selectedGroup, setSelectedGroup] = useState('root');
-  const [showSettings, setShowSettings] = useState(false);
-  const [edgeOpacity, setEdgeOpacity] = useState(0.65);
-
-  useEffect(() => {
+  const [settings, setSettings] = useState<GraphSettingsState>(() => {
     try {
-      const raw = localStorage.getItem(graphColorKey(state.activeVaultId));
-      setGroupColors(raw ? JSON.parse(raw) as Record<string, string> : {});
-    } catch {
-      setGroupColors({});
-    }
-  }, [state.activeVaultId]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(graphColorKey(state.activeVaultId), JSON.stringify(groupColors));
+      const raw = localStorage.getItem(graphSettingsKey(state.activeVaultId));
+      if (raw) return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
     } catch {
       // ignore
     }
-  }, [groupColors, state.activeVaultId]);
+    return DEFAULT_SETTINGS;
+  });
 
-  const buildGraph = useCallback(() => {
-    const links: Record<string, Set<string>> = {};
-    const noteTitleIdMap = new Map(state.notes.map(n => [n.title.toLowerCase(), n.id]));
+  useEffect(() => {
+    try {
+      localStorage.setItem(graphSettingsKey(state.activeVaultId), JSON.stringify(settings));
+    } catch {
+      // ignore
+    }
+  }, [settings, state.activeVaultId]);
 
-    state.notes.forEach(n => { links[n.id] = new Set(); });
-    state.notes.forEach(n => {
-      const matches = n.content.matchAll(/\[\[([^\]|]+?)(?:\|[^\]]+)?\]\]/g);
-      for (const m of matches) {
-        const targetId = noteTitleIdMap.get(m[1].toLowerCase());
-        if (targetId && targetId !== n.id) {
-          links[n.id].add(targetId);
-          links[targetId].add(n.id);
-        }
-      }
-    });
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const filterQueryRef = useRef(filterQuery);
+  filterQueryRef.current = filterQuery;
+  const activeNoteIdRef = useRef(state.activeNoteId);
+  activeNoteIdRef.current = state.activeNoteId;
 
-    const cx = sizeRef.current.w / 2 || 400;
-    const cy = sizeRef.current.h / 2 || 300;
+  const toggleSection = (key: keyof typeof openSections) => {
+    setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
 
-    const deriveGroup = (note: typeof state.notes[number]) => {
-      if (note.folderId) {
-        const folder = state.folders.find(f => f.id === note.folderId);
-        return `folder:${folder?.name || note.folderId}`;
-      }
-      if (note.filePath && note.filePath.includes('/')) {
-        const parts = note.filePath.split('/');
-        if (parts.length > 1) return `path:${parts.slice(0, -1).join('/')}`;
-      }
-      return 'root';
-    };
+  // Build graph topology from notes, wikilinks, and #tags
+  const buildGraph = useCallback(
+    (preservePositions = false) => {
+      const prevMap = new Map(nodesRef.current.map((n) => [n.id, n]));
+      const cx = sizeRef.current.w / 2 || 450;
+      const cy = sizeRef.current.h / 2 || 320;
 
-    const groups = Array.from(new Set(state.notes.map(deriveGroup)));
-    const targetMap: Record<string, { x: number; y: number }> = {};
-    groups.forEach((g, i) => {
-      const angle = (i / Math.max(groups.length, 1)) * Math.PI * 2;
-      const radius = Math.max(groupSpread, 120);
-      targetMap[g] = {
-        x: cx + Math.cos(angle) * radius,
-        y: cy + Math.sin(angle) * radius,
+      const noteTitleMap = new Map(state.notes.map((n) => [n.title.toLowerCase(), n]));
+      const folderMap = new Map(state.folders.map((f) => [f.id, f.name]));
+
+      const nodeMap = new Map<string, GNode>();
+      const adjCount = new Map<string, number>();
+      const edgeList: GEdge[] = [];
+      const edgeSet = new Set<string>();
+
+      const addEdge = (from: string, to: string) => {
+        if (from === to) return;
+        const key = `${from}-->${to}`;
+        const reverseKey = `${to}-->${from}`;
+        if (edgeSet.has(key) || edgeSet.has(reverseKey)) return;
+        edgeSet.add(key);
+        edgeList.push({ from, to, hoverAlpha: 1 });
+        adjCount.set(from, (adjCount.get(from) || 0) + 1);
+        adjCount.set(to, (adjCount.get(to) || 0) + 1);
       };
-    });
-    groupTargetRef.current = targetMap;
 
-    nodesRef.current = state.notes.map((n) => ({
-      group: deriveGroup(n),
-      id: n.id, title: n.title,
-      x: cx, y: cy,
-      vx: 0, vy: 0,
-      conns: links[n.id]?.size || 0,
-    }));
-
-    const edgeSet = new Set<string>();
-    edgesRef.current = [];
-    state.notes.forEach(n => {
-      const matches = n.content.matchAll(/\[\[([^\]|]+?)(?:\|[^\]]+)?\]\]/g);
-      for (const m of matches) {
-        const targetId = noteTitleIdMap.get(m[1].toLowerCase());
-        if (targetId && targetId !== n.id) {
-          const key = [n.id, targetId].sort().join('-');
-          if (!edgeSet.has(key)) { edgeSet.add(key); edgesRef.current.push({ from: n.id, to: targetId }); }
+      const deriveGroup = (note: (typeof state.notes)[number]) => {
+        if (note.folderId) return folderMap.get(note.folderId) || note.folderId;
+        if (note.filePath && note.filePath.includes('/')) {
+          return note.filePath.split('/').slice(0, -1).join('/');
         }
+        return 'root';
+      };
+
+      // 1. Add note nodes
+      state.notes.forEach((n, idx) => {
+        const tagMatches = Array.from(n.content.matchAll(/(?:^|\s)#([a-zA-Z0-9_/-]+)/g)).map((m) => `#${m[1]}`);
+        const prev = preservePositions ? prevMap.get(n.id) : undefined;
+        const angle = (idx / Math.max(state.notes.length, 1)) * Math.PI * 2;
+        const radius = 40 + Math.sqrt(idx) * 28;
+        nodeMap.set(n.id, {
+          id: n.id,
+          title: n.title,
+          kind: 'note',
+          x: prev ? prev.x : cx + Math.cos(angle) * radius,
+          y: prev ? prev.y : cy + Math.sin(angle) * radius,
+          vx: prev ? prev.vx : 0,
+          vy: prev ? prev.vy : 0,
+          conns: 0,
+          group: deriveGroup(n),
+          tags: tagMatches,
+          createdAt: n.createdAt || idx,
+          hoverAlpha: 1,
+        });
+      });
+
+      // 2. Parse [[wikilinks]] and #tags (also match [[note.md]] filenames)
+      state.notes.forEach((n) => {
+        const matches = n.content.matchAll(/\[\[([^\]|]+?)(?:\|[^\]]+)?\]\]/g);
+        for (const m of matches) {
+          const targetName = m[1].trim().replace(/\.md$/i, '');
+          const targetNote = noteTitleMap.get(targetName.toLowerCase());
+          if (targetNote) {
+            addEdge(n.id, targetNote.id);
+          } else if (settings.showUnresolved) {
+            const unresolvedId = `unresolved:${targetName.toLowerCase()}`;
+            if (!nodeMap.has(unresolvedId)) {
+              const prev = preservePositions ? prevMap.get(unresolvedId) : undefined;
+              nodeMap.set(unresolvedId, {
+                id: unresolvedId,
+                title: targetName,
+                kind: 'unresolved',
+                x: prev ? prev.x : cx + (Math.random() - 0.5) * 180,
+                y: prev ? prev.y : cy + (Math.random() - 0.5) * 180,
+                vx: 0,
+                vy: 0,
+                conns: 0,
+                group: 'unresolved',
+                tags: [],
+                createdAt: n.createdAt || Date.now(),
+                hoverAlpha: 1,
+              });
+            }
+            addEdge(n.id, unresolvedId);
+          }
+        }
+
+        if (settings.showTags) {
+          const node = nodeMap.get(n.id);
+          node?.tags.forEach((tag) => {
+            const tagId = `tag:${tag.toLowerCase()}`;
+            if (!nodeMap.has(tagId)) {
+              const prev = preservePositions ? prevMap.get(tagId) : undefined;
+              nodeMap.set(tagId, {
+                id: tagId,
+                title: tag,
+                kind: 'tag',
+                x: prev ? prev.x : cx + (Math.random() - 0.5) * 200,
+                y: prev ? prev.y : cy + (Math.random() - 0.5) * 200,
+                vx: 0,
+                vy: 0,
+                conns: 0,
+                group: 'tag',
+                tags: [tag],
+                createdAt: n.createdAt || Date.now(),
+                hoverAlpha: 1,
+              });
+            }
+            addEdge(n.id, tagId);
+          });
+        }
+      });
+
+      // 3. Apply orphan filter and finalize connection counts
+      let finalNodes = Array.from(nodeMap.values()).map((n) => ({
+        ...n,
+        conns: adjCount.get(n.id) || 0,
+      }));
+
+      if (!settings.showOrphans) {
+        finalNodes = finalNodes.filter((n) => n.conns > 0);
       }
-    });
 
-    setGraphStats({ nodes: nodesRef.current.length, edges: edgesRef.current.length });
-    setTimeout(() => animate(), 50);
-  }, [state.notes, state.folders, groupSpread]);
+      const visibleIds = new Set(finalNodes.map((n) => n.id));
+      const finalEdges = edgeList.filter((e) => visibleIds.has(e.from) && visibleIds.has(e.to));
 
+      // Sort chronologically for timelapse replay
+      finalNodes.sort((a, b) => a.createdAt - b.createdAt);
+
+      nodesRef.current = finalNodes;
+      edgesRef.current = finalEdges;
+      setGraphStats({ nodes: finalNodes.length, edges: finalEdges.length });
+    },
+    [state.notes, state.folders, settings.showTags, settings.showOrphans, settings.showUnresolved]
+  );
+
+  // Resize canvas with devicePixelRatio for razor-sharp rendering
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const resize = () => {
       const rect = canvas.parentElement!.getBoundingClientRect();
-      canvas.width = rect.width; canvas.height = rect.height;
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = Math.floor(rect.width * dpr);
+      canvas.height = Math.floor(rect.height * dpr);
+      canvas.style.width = `${rect.width}px`;
+      canvas.style.height = `${rect.height}px`;
       sizeRef.current = { w: rect.width, h: rect.height };
     };
     resize();
@@ -141,311 +301,365 @@ export function GraphView() {
     return () => window.removeEventListener('resize', resize);
   }, []);
 
-  useEffect(() => { buildGraph(); }, [buildGraph]);
+  useEffect(() => {
+    buildGraph(nodesRef.current.length > 0);
+  }, [buildGraph]);
 
+  // Trigger smooth, unhurried timelapse animation (only on Reload / Animate)
+  const startTimelapse = useCallback(() => {
+    const cx = sizeRef.current.w / 2 || 450;
+    const cy = sizeRef.current.h / 2 || 320;
+    physicsRef.current = true;
+    setIsPhysicsRunning(true);
+
+    nodesRef.current.forEach((n, idx) => {
+      const angle = (idx / Math.max(nodesRef.current.length, 1)) * Math.PI * 2;
+      n.x = cx + Math.cos(angle) * 10;
+      n.y = cy + Math.sin(angle) * 10;
+      n.vx = Math.cos(angle) * 1.1;
+      n.vy = Math.sin(angle) * 1.1;
+    });
+
+    timelapseRef.current = {
+      active: true,
+      startTime: performance.now(),
+      duration: Math.min(7500, Math.max(3200, nodesRef.current.length * 260)),
+    };
+  }, []);
+
+  // Main Physics + Render Loop
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d')!;
     let running = true;
 
-    function getNode(id: string) { return nodesRef.current.find(n => n.id === id); }
+    const getNodeRadius = (n: GNode, nodeSize: number) => {
+      const base = n.kind === 'tag' ? 3.5 : 4.2;
+      const degreeBoost = Math.min(6, Math.sqrt(n.conns) * 1.45);
+      return (base + degreeBoost) * nodeSize;
+    };
 
-    function getVisibleNodeIds(): Set<string> | null {
-      if (depthFilter === 0) return null;
-      const activeId = state.activeNoteId;
-      if (!activeId) return null;
-      const visible = new Set<string>();
-      const queue: Array<{ id: string; depth: number }> = [{ id: activeId, depth: 0 }];
-      const visited = new Set<string>([activeId]);
-      while (queue.length > 0) {
-        const curr = queue.shift()!;
-        visible.add(curr.id);
-        if (curr.depth >= depthFilter) continue;
-        for (const edge of edgesRef.current) {
-          let neighborId: string | null = null;
-          if (edge.from === curr.id) neighborId = edge.to;
-          else if (edge.to === curr.id) neighborId = edge.from;
-          if (neighborId && !visited.has(neighborId)) {
-            visited.add(neighborId);
-            queue.push({ id: neighborId, depth: curr.depth + 1 });
+    const resolveGroupColor = (n: GNode, rules: ColorGroupRule[]): string | null => {
+      for (const rule of rules) {
+        const q = rule.query.trim().toLowerCase();
+        if (!q) continue;
+        if (q.startsWith('tag:') || q.startsWith('#')) {
+          const targetTag = q.replace(/^tag:/, '');
+          const normalized = targetTag.startsWith('#') ? targetTag : `#${targetTag}`;
+          if (n.tags.some((tg) => tg.toLowerCase() === normalized) || n.title.toLowerCase() === normalized) {
+            return rule.color;
+          }
+        } else if (q.startsWith('path:')) {
+          const pathQ = q.replace(/^path:/, '');
+          if (n.group.toLowerCase().includes(pathQ)) return rule.color;
+        } else {
+          if (n.title.toLowerCase().includes(q) || n.group.toLowerCase().includes(q)) {
+            return rule.color;
           }
         }
       }
-      return visible;
-    }
+      return null;
+    };
 
-    function simulate() {
+    function simulate(visibleCount: number) {
       if (!physicsRef.current) return;
+      const s = settingsRef.current;
       const nodes = nodesRef.current;
+      const nodeById = new Map(nodes.map((n) => [n.id, n]));
       const edges = edgesRef.current;
       const cx = sizeRef.current.w / 2;
       const cy = sizeRef.current.h / 2;
-      const now = performance.now();
-      const isBlooming = bloomRef.current.size > 0;
-      const bloomElapsed = now - bloomStartRef.current;
-      const forceScale = isBlooming ? Math.min(1, bloomElapsed / 3500) : 1;
-      const gravScale = isBlooming ? Math.min(1, bloomElapsed / 4500) : 1;
 
-      // Strong Repulsion to prevent overlap
-      for (let i = 0; i < nodes.length; i++) {
-        for (let j = i + 1; j < nodes.length; j++) {
-          const dx = nodes[j].x - nodes[i].x;
-          const dy = nodes[j].y - nodes[i].y;
-          const d = Math.max(Math.sqrt(dx * dx + dy * dy), 1);
-          const sameGroup = nodes[i].group === nodes[j].group;
-          const f = ((sameGroup ? 8000 : 14000) / (d * d)) * forceScale;
-          const fx = (dx / d) * f;
-          const fy = (dy / d) * f;
-          nodes[i].vx -= fx; nodes[i].vy -= fy;
-          nodes[j].vx += fx; nodes[j].vy += fy;
+      const activeSlice = Math.min(nodes.length, visibleCount);
+      const repelStrength = s.repelForce * s.repelForce * 16;
+      const linkStiffness = s.linkForce * 0.015;
+      const centerPull = s.centerForce * 0.018;
+      const maxRadius = Math.max(160, Math.min(sizeRef.current.w || 800, sizeRef.current.h || 600) * 0.38);
+
+      // 1. Repulsion between nodes
+      for (let i = 0; i < activeSlice; i++) {
+        const ni = nodes[i];
+        for (let j = i + 1; j < activeSlice; j++) {
+          const nj = nodes[j];
+          const dx = nj.x - ni.x;
+          const dy = nj.y - ni.y;
+          const distSq = Math.max(dx * dx + dy * dy, 25);
+          const dist = Math.sqrt(distSq);
+          const f = repelStrength / distSq;
+          const fx = (dx / dist) * f;
+          const fy = (dy / dist) * f;
+          ni.vx -= fx;
+          ni.vy -= fy;
+          nj.vx += fx;
+          nj.vy += fy;
         }
       }
 
-      // Spring forces
+      // 2. Spring attraction along edges
       for (const e of edges) {
-        const a = getNode(e.from); const b = getNode(e.to);
+        const a = nodeById.get(e.from);
+        const b = nodeById.get(e.to);
         if (!a || !b) continue;
-        const dx = b.x - a.x; const dy = b.y - a.y;
-        const d = Math.max(Math.sqrt(dx * dx + dy * dy), 1);
-        const f = (d - linkDistance) * 0.008 * forceScale;
-        const fx = (dx / d) * f;
-        const fy = (dy / d) * f;
-        a.vx += fx; a.vy += fy;
-        b.vx -= fx; b.vy -= fy;
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const dist = Math.max(Math.sqrt(dx * dx + dy * dy), 1);
+        const f = (dist - s.linkDistance) * linkStiffness;
+        const fx = (dx / dist) * f;
+        const fy = (dy / dist) * f;
+        a.vx += fx;
+        a.vy += fy;
+        b.vx -= fx;
+        b.vy -= fy;
       }
 
-      // Center & Group gravity
-      for (const n of nodes) {
-        n.vx += (cx - n.x) * centerForce * gravScale;
-        n.vy += (cy - n.y) * centerForce * gravScale;
+      // 3. Center gravity + soft circular containment (keeps overall round shape)
+      for (let i = 0; i < activeSlice; i++) {
+        const n = nodes[i];
+        const dx = cx - n.x;
+        const dy = cy - n.y;
+        n.vx += dx * centerPull;
+        n.vy += dy * centerPull;
 
-        const gt = groupTargetRef.current[n.group];
-        if (gt) {
-          n.vx += (gt.x - n.x) * groupPull * gravScale;
-          n.vy += (gt.y - n.y) * groupPull * gravScale;
+        const distFromCenter = Math.hypot(dx, dy);
+        if (distFromCenter > maxRadius) {
+          const excess = (distFromCenter - maxRadius) / distFromCenter;
+          n.vx += dx * excess * 0.12;
+          n.vy += dy * excess * 0.12;
         }
       }
 
-      // Bloom forces — gradual outward push with smooth easing
-      for (const n of nodes) {
-        const bloom = bloomRef.current.get(n.id);
-        if (bloom) {
-          const elapsed = now - bloom.start;
-          if (elapsed > 0 && elapsed < bloom.duration) {
-            const t = elapsed / bloom.duration;
-            const ease = Math.sin(t * Math.PI);
-            n.vx += Math.cos(bloom.angle) * bloom.magnitude * ease;
-            n.vy += Math.sin(bloom.angle) * bloom.magnitude * ease;
-          } else if (elapsed >= bloom.duration) {
-            bloomRef.current.delete(n.id);
-          }
-        }
-      }
-
-      // Damping & Apply
-      for (const n of nodes) {
+      // 4. Damping & integration
+      for (let i = 0; i < activeSlice; i++) {
+        const n = nodes[i];
         if (n.id === dragRef.current) {
-          n.vx = 0; n.vy = 0;
+          n.vx = 0;
+          n.vy = 0;
           continue;
         }
-        const damping = isBlooming ? 0.935 : 0.82;
-        n.vx *= damping;
-        n.vy *= damping;
-        const maxSpd = isBlooming ? 6 : 18;
+        n.vx *= 0.84;
+        n.vy *= 0.84;
         const speed = Math.sqrt(n.vx * n.vx + n.vy * n.vy);
-        if (speed > maxSpd) { n.vx = (n.vx / speed) * maxSpd; n.vy = (n.vy / speed) * maxSpd; }
-        n.x += n.vx; n.y += n.vy;
+        if (speed > 14) {
+          n.vx = (n.vx / speed) * 14;
+          n.vy = (n.vy / speed) * 14;
+        }
+        n.x += n.vx;
+        n.y += n.vy;
       }
     }
 
     function draw() {
       if (!running) return;
-      simulate();
 
-      const w = canvas!.width; const h = canvas!.height;
-      const z = zoomRef.current; const p = panRef.current;
-      const nodes = nodesRef.current;
-      const edges = edgesRef.current;
-      const css = getComputedStyle(document.body);
-      const theme = {
-        bgBase: css.getPropertyValue('--bg-base').trim() || '#16181d',
-        bgDeep: css.getPropertyValue('--bg-deep').trim() || '#121418',
-        border: css.getPropertyValue('--border').trim() || '#303744',
-        text: css.getPropertyValue('--text').trim() || '#d7dce5',
-        textSecondary: css.getPropertyValue('--text-secondary').trim() || '#a3acba',
-        accent: css.getPropertyValue('--accent').trim() || '#8fa1bf',
-      };
+      const s = settingsRef.current;
+      const now = performance.now();
+      let visibleCount = nodesRef.current.length;
 
-      ctx!.clearRect(0, 0, w, h);
-
-      const bg = ctx!.createLinearGradient(0, 0, 0, h);
-      bg.addColorStop(0, theme.bgBase);
-      bg.addColorStop(1, theme.bgDeep);
-      ctx!.fillStyle = bg;
-      ctx!.fillRect(0, 0, w, h);
-
-      ctx!.fillStyle = 'rgba(255,255,255,0.02)';
-      const gs = 40 * z;
-      if (gs > 10) {
-        const ox = ((p.x % gs) + gs) % gs;
-        const oy = ((p.y % gs) + gs) % gs;
-        for (let x = ox; x < w; x += gs) {
-          for (let y = oy; y < h; y += gs) {
-            ctx!.beginPath();
-            ctx!.arc(x, y, 1, 0, Math.PI * 2);
-            ctx!.fill();
-          }
-        }
+      if (timelapseRef.current.active) {
+        const progress = Math.min(1, (now - timelapseRef.current.startTime) / timelapseRef.current.duration);
+        visibleCount = Math.max(1, Math.ceil(progress * nodesRef.current.length));
+        if (progress >= 1) timelapseRef.current.active = false;
       }
 
-      const visibleIds = getVisibleNodeIds();
-      const queryLower = filterQuery.toLowerCase();
+      simulate(visibleCount);
+
+      const dpr = window.devicePixelRatio || 1;
+      const w = sizeRef.current.w;
+      const h = sizeRef.current.h;
+      const z = zoomRef.current;
+      const p = panRef.current;
+      const nodes = nodesRef.current.slice(0, visibleCount);
+      const visibleIdSet = new Set(nodes.map((n) => n.id));
+      const nodeById = new Map(nodes.map((n) => [n.id, n]));
+      const edges = edgesRef.current.filter((e) => visibleIdSet.has(e.from) && visibleIdSet.has(e.to));
+
+      const css = getComputedStyle(document.body);
+      const bgBase = css.getPropertyValue('--bg-base').trim() || '#1e1e1e';
+      const textCol = css.getPropertyValue('--text').trim() || '#dadada';
+      const textMuted = css.getPropertyValue('--text-muted').trim() || '#888888';
+      const borderCol = css.getPropertyValue('--border').trim() || '#363636';
+      const accentCol = '#3b82f6';
+
+      ctx.save();
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+
+      // Flat clean background matching theme
+      ctx.fillStyle = bgBase;
+      ctx.fillRect(0, 0, w, h);
+
+      const queryLower = filterQueryRef.current.trim().toLowerCase();
       const matchesFilter = (n: GNode) => !queryLower || n.title.toLowerCase().includes(queryLower);
 
-      const selectedNeighbors = new Set<string>();
-      if (selectedRef.current) {
+      // Focus node = hovered node, or active note if nothing hovered
+      const focusId = hoverRef.current;
+      const focusNeighbors = new Set<string>();
+      if (focusId) {
         for (const e of edges) {
-          if (e.from === selectedRef.current) selectedNeighbors.add(e.to);
-          if (e.to === selectedRef.current) selectedNeighbors.add(e.from);
+          if (e.from === focusId) focusNeighbors.add(e.to);
+          if (e.to === focusId) focusNeighbors.add(e.from);
         }
       }
 
-      ctx!.save();
-      ctx!.translate(p.x, p.y);
-      ctx!.scale(z, z);
+      ctx.translate(p.x, p.y);
+      ctx.scale(z, z);
 
-      const drawTime = performance.now();
-
-      // Edges
+      // 1. Draw Edges with smooth hover dimming
       for (const e of edges) {
-        const a = getNode(e.from); const b = getNode(e.to);
+        const a = nodeById.get(e.from);
+        const b = nodeById.get(e.to);
         if (!a || !b) continue;
-        if (visibleIds && (!visibleIds.has(a.id) || !visibleIds.has(b.id))) continue;
-        if (queryLower && !matchesFilter(a) && !matchesFilter(b)) continue;
 
-        const bloomA = bloomRef.current.get(a.id);
-        const bloomB = bloomRef.current.get(b.id);
-        const edgeBloomAlpha = Math.min(
-          bloomA ? Math.min(1, Math.max(0, (drawTime - bloomA.start) / 800)) : 1,
-          bloomB ? Math.min(1, Math.max(0, (drawTime - bloomB.start) / 800)) : 1
-        );
-        
-        const isConnectedToSelected = selectedRef.current && (e.from === selectedRef.current || e.to === selectedRef.current);
-        const isHovered = hoverRef.current === e.from || hoverRef.current === e.to;
+        const isFocusedEdge = focusId !== null && (e.from === focusId || e.to === focusId);
+        const targetAlpha = focusId
+          ? isFocusedEdge
+            ? 1
+            : 0.1
+          : queryLower && !matchesFilter(a) && !matchesFilter(b)
+          ? 0.12
+          : 0.65;
 
-        ctx!.beginPath();
-        if (isConnectedToSelected) {
-          ctx!.strokeStyle = `rgba(70, 140, 240, ${Math.min(1, edgeOpacity + 0.3) * edgeBloomAlpha})`;
-          ctx!.lineWidth = 1.8;
-        } else if (isHovered) {
-          ctx!.strokeStyle = `rgba(180, 200, 225, ${edgeOpacity * edgeBloomAlpha})`;
-          ctx!.lineWidth = 1.2;
-        } else {
-          ctx!.strokeStyle = `rgba(140, 156, 180, ${edgeOpacity * 0.7 * edgeBloomAlpha})`;
-          ctx!.lineWidth = 0.8;
+        e.hoverAlpha += (targetAlpha - e.hoverAlpha) * 0.18;
+
+        ctx.save();
+        ctx.globalAlpha = e.hoverAlpha;
+        ctx.strokeStyle = isFocusedEdge ? accentCol : borderCol;
+        ctx.lineWidth = (isFocusedEdge ? 1.5 : 0.9) * s.linkThickness / Math.max(0.5, Math.sqrt(z));
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+
+        // Directional Arrowhead when enabled
+        if (s.showArrows) {
+          const rB = getNodeRadius(b, s.nodeSize);
+          const dx = b.x - a.x;
+          const dy = b.y - a.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist > rB + 8) {
+            const angle = Math.atan2(dy, dx);
+            const tipX = b.x - (dx / dist) * (rB + 2);
+            const tipY = b.y - (dy / dist) * (rB + 2);
+            const arrowLen = 6 * Math.max(0.7, Math.min(1.4, s.linkThickness));
+            ctx.fillStyle = isFocusedEdge ? accentCol : textMuted;
+            ctx.beginPath();
+            ctx.moveTo(tipX, tipY);
+            ctx.lineTo(tipX - arrowLen * Math.cos(angle - Math.PI / 6), tipY - arrowLen * Math.sin(angle - Math.PI / 6));
+            ctx.lineTo(tipX - arrowLen * Math.cos(angle + Math.PI / 6), tipY - arrowLen * Math.sin(angle + Math.PI / 6));
+            ctx.closePath();
+            ctx.fill();
+          }
         }
-        ctx!.moveTo(a.x, a.y);
-        ctx!.lineTo(b.x, b.y);
-        ctx!.stroke();
+        ctx.restore();
       }
 
-      // Nodes
+      // 2. Draw Nodes with smooth hover dimming & zoom-based text fade
+      // Text fade threshold: zoom level where labels start appearing
+      const fadeThresholdZoom = Math.pow(2, -s.textFadeThreshold) * 0.75;
+      const baseLabelAlpha = Math.max(0, Math.min(1, (z - fadeThresholdZoom * 0.6) / (fadeThresholdZoom * 0.6)));
+
       for (const n of nodes) {
-        if (visibleIds && !visibleIds.has(n.id)) continue;
-        if (queryLower && !matchesFilter(n) && n.conns === 0) continue;
-
-        const bloom = bloomRef.current.get(n.id);
-        const bloomScale = bloom ? Math.min(1, Math.max(0, (drawTime - bloom.start) / 700)) : 1;
-        const bloomAlpha = bloom ? Math.min(1, Math.max(0, (drawTime - bloom.start + 100) / 600)) : 1;
-
-        const r = ((2.5 + Math.floor(n.conns / 6) * 0.5) * nodeScale) * bloomScale;
-        const isSelected = n.id === selectedRef.current;
-        const isNeighbor = selectedNeighbors.has(n.id);
+        const r = getNodeRadius(n, s.nodeSize);
         const isHovered = n.id === hoverRef.current;
-        const dimmed = queryLower && !matchesFilter(n);
-        const groupColor = groupColors[n.group];
+        const isFocusNeighbor = focusNeighbors.has(n.id);
+        const isDimmedBySearch = queryLower !== '' && !matchesFilter(n);
 
-        if (isSelected) {
-          ctx!.beginPath();
-          ctx!.arc(n.x, n.y, r + 8, 0, Math.PI * 2);
-          ctx!.fillStyle = `rgba(70, 140, 240, ${0.15 * bloomAlpha})`;
-          ctx!.fill();
-          ctx!.beginPath();
-          ctx!.arc(n.x, n.y, r + 4, 0, Math.PI * 2);
-          ctx!.fillStyle = `rgba(70, 140, 240, ${0.25 * bloomAlpha})`;
-          ctx!.fill();
-        } else if (isHovered) {
-          ctx!.beginPath();
-          ctx!.arc(n.x, n.y, r + 5, 0, Math.PI * 2);
-          ctx!.fillStyle = `rgba(200, 210, 225, ${0.1 * bloomAlpha})`;
-          ctx!.fill();
-        }
+        const targetAlpha = focusId
+          ? isHovered || isFocusNeighbor
+            ? 1
+            : 0.14
+          : isDimmedBySearch
+          ? 0.18
+          : 1;
 
-        ctx!.beginPath();
-        ctx!.arc(n.x, n.y, r, 0, Math.PI * 2);
+        n.hoverAlpha += (targetAlpha - n.hoverAlpha) * 0.18;
 
-        if (dimmed) {
-          ctx!.fillStyle = 'rgba(70,70,70,0.35)';
-          ctx!.fill();
-        } else if (isSelected) {
-          ctx!.globalAlpha = bloomAlpha;
-          ctx!.fillStyle = '#4a90e2';
-          ctx!.fill();
-          ctx!.globalAlpha = 1;
-        } else if (isNeighbor) {
-          ctx!.globalAlpha = 0.9 * bloomAlpha;
-          ctx!.fillStyle = 'rgba(120, 170, 230, 0.9)';
-          ctx!.fill();
-          ctx!.globalAlpha = 1;
-        } else if (groupColor) {
-          ctx!.globalAlpha = 0.9 * bloomAlpha;
-          ctx!.fillStyle = groupColor;
-          ctx!.fill();
-          ctx!.globalAlpha = 1;
+        const customColor = resolveGroupColor(n, s.colorGroups);
+        let fill = textMuted;
+        if (isHovered) {
+          fill = accentCol;
+        } else if (isFocusNeighbor) {
+          fill = '#60a5fa';
+        } else if (customColor) {
+          fill = customColor;
+        } else if (n.kind === 'tag') {
+          fill = '#44cf6e';
+        } else if (n.kind === 'unresolved') {
+          fill = textMuted;
         } else {
-          ctx!.globalAlpha = 0.85 * bloomAlpha;
-          ctx!.fillStyle = 'rgba(180, 190, 205, 0.85)';
-          ctx!.fill();
-          ctx!.globalAlpha = 1;
+          fill = '#9ca3af';
         }
 
-        if (!dimmed && (showAllLabels || isHovered || isSelected || isNeighbor)) {
-          ctx!.globalAlpha = bloomAlpha;
-          ctx!.fillStyle = isSelected || isNeighbor ? theme.text : theme.textSecondary;
-          ctx!.font = `${isSelected ? 'bold 11' : '10'}px -apple-system, system-ui, sans-serif`;
-          ctx!.textAlign = 'center';
-          ctx!.fillText(n.title, n.x, n.y + r + 14);
-          ctx!.globalAlpha = 1;
+        ctx.save();
+        ctx.globalAlpha = n.kind === 'unresolved' ? n.hoverAlpha * 0.45 : n.hoverAlpha;
+
+        // Subtle focus ring only on hovered node
+        if (isHovered) {
+          ctx.beginPath();
+          ctx.arc(n.x, n.y, r + 2.5 / Math.max(0.6, z), 0, Math.PI * 2);
+          ctx.strokeStyle = accentCol;
+          ctx.lineWidth = 1.5 / Math.max(0.6, z);
+          ctx.stroke();
+        }
+
+        ctx.beginPath();
+        ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
+        ctx.fillStyle = fill;
+        ctx.fill();
+        ctx.restore();
+
+        // Label rendering (smooth fade on zoom, always crisp on hover/neighbor)
+        const labelAlpha = isHovered || isFocusNeighbor
+          ? 1
+          : Math.min(n.hoverAlpha, baseLabelAlpha);
+
+        if (labelAlpha > 0.03) {
+          ctx.save();
+          ctx.globalAlpha = labelAlpha;
+          ctx.fillStyle = isHovered || isFocusNeighbor ? textCol : textMuted;
+          const fontSize = Math.max(9, Math.min(13, 11 / Math.max(0.75, Math.sqrt(z))));
+          ctx.font = `${isHovered ? '600 ' : ''}${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.fillText(n.title, n.x, n.y + r + fontSize + 4);
+          ctx.restore();
         }
       }
 
-      ctx!.restore();
+      ctx.restore();
       animRef.current = requestAnimationFrame(draw);
     }
 
     animRef.current = requestAnimationFrame(draw);
-    return () => { running = false; cancelAnimationFrame(animRef.current); };
-  }, [state.activeNoteId, state.notes, buildGraph, filterQuery, depthFilter, nodeScale, linkDistance, centerForce, groupPull, showAllLabels, edgeOpacity]);
+    return () => {
+      running = false;
+      cancelAnimationFrame(animRef.current);
+    };
+  }, []);
 
   const getNodeAt = useCallback((mx: number, my: number) => {
-    const z = zoomRef.current; const p = panRef.current;
-    const wx = (mx - p.x) / z; const wy = (my - p.y) / z;
+    const z = zoomRef.current;
+    const p = panRef.current;
+    const wx = (mx - p.x) / z;
+    const wy = (my - p.y) / z;
+    const nodeSize = settingsRef.current.nodeSize;
     for (const n of [...nodesRef.current].reverse()) {
-      const r = ((2.5 + Math.floor(n.conns / 6) * 0.5) * nodeScale) + 12;
-      if ((wx - n.x) ** 2 + (wy - n.y) ** 2 < r * r) return n;
+      const base = n.kind === 'tag' ? 3.5 : 4.2;
+      const r = (base + Math.min(6, Math.sqrt(n.conns) * 1.45)) * nodeSize + 8 / z;
+      if ((wx - n.x) ** 2 + (wy - n.y) ** 2 <= r * r) return n;
     }
     return null;
-  }, [nodeScale]);
+  }, []);
 
   const handleDown = (e: React.MouseEvent) => {
     const rect = canvasRef.current!.getBoundingClientRect();
     const n = getNodeAt(e.clientX - rect.left, e.clientY - rect.top);
+    dragStartRef.current = { x: e.clientX, y: e.clientY };
     wasDragRef.current = false;
     if (n) {
       dragRef.current = n.id;
-      const node = nodesRef.current.find(nd => nd.id === n.id);
-      if (node) { node.vx = 0; node.vy = 0; }
+      n.vx = 0;
+      n.vy = 0;
     } else {
       panRef.current.dragging = true;
       panRef.current.sx = e.clientX - panRef.current.x;
@@ -455,259 +669,641 @@ export function GraphView() {
 
   const handleMove = (e: React.MouseEvent) => {
     const rect = canvasRef.current!.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top;
+
     if (dragRef.current) {
-      wasDragRef.current = true;
-      const z = zoomRef.current; const p = panRef.current;
-      const n = nodesRef.current.find(nd => nd.id === dragRef.current);
+      if (Math.hypot(e.clientX - dragStartRef.current.x, e.clientY - dragStartRef.current.y) > 6) {
+        wasDragRef.current = true;
+      }
+      if (!wasDragRef.current) return;
+      const z = zoomRef.current;
+      const p = panRef.current;
+      const n = nodesRef.current.find((nd) => nd.id === dragRef.current);
       if (n) {
-        n.x = (e.clientX - rect.left - p.x) / z;
-        n.y = (e.clientY - rect.top - p.y) / z;
-        n.vx = 0; n.vy = 0;
+        n.x = (mx - p.x) / z;
+        n.y = (my - p.y) / z;
+        n.vx = 0;
+        n.vy = 0;
       }
     } else if (panRef.current.dragging) {
       panRef.current.x = e.clientX - panRef.current.sx;
       panRef.current.y = e.clientY - panRef.current.sy;
     } else {
-      const n = getNodeAt(e.clientX - rect.left, e.clientY - rect.top);
+      const n = getNodeAt(mx, my);
       hoverRef.current = n ? n.id : null;
       if (canvasRef.current) {
-        canvasRef.current.style.cursor = n ? 'pointer' : 'default';
+        canvasRef.current.style.cursor = n ? 'pointer' : 'grab';
       }
     }
   };
 
   const handleUp = () => {
-    if (dragRef.current) {
-      const n = nodesRef.current.find(nd => nd.id === dragRef.current);
-      if (n) { n.vx = 0; n.vy = 0; }
+    const clickedId = dragRef.current;
+    if (clickedId) {
+      const n = nodesRef.current.find((nd) => nd.id === clickedId);
+      if (n) {
+        n.vx = 0;
+        n.vy = 0;
+        if (!wasDragRef.current) {
+          selectedRef.current = n.id;
+          if (n.kind === 'note') {
+            // OPEN_TAB automatically sets showGraphView: false and activates the note on the home screen
+            dispatch({ type: 'OPEN_TAB', payload: n.id });
+          } else if (n.kind === 'unresolved') {
+            createNote(n.title);
+          } else if (n.kind === 'tag') {
+            setFilterQuery(n.title);
+          }
+        }
+      }
+    } else if (!panRef.current.dragging) {
+      selectedRef.current = null;
     }
     dragRef.current = null;
+    wasDragRef.current = false;
     panRef.current.dragging = false;
   };
 
-  const handleClick = (e: React.MouseEvent) => {
-    if (wasDragRef.current) { wasDragRef.current = false; return; }
-    const rect = canvasRef.current!.getBoundingClientRect();
-    const n = getNodeAt(e.clientX - rect.left, e.clientY - rect.top);
-    if (n) {
-      selectedRef.current = n.id;
-      dispatch({ type: 'OPEN_TAB', payload: n.id });
-    } else {
-      selectedRef.current = null;
-    }
-  };
-
+  // Cursor-centered smooth wheel zoom
   const handleWheel = (e: React.WheelEvent) => {
     e.preventDefault();
-    zoomRef.current = Math.max(0.15, Math.min(5, zoomRef.current - e.deltaY * 0.001));
+    const rect = canvasRef.current!.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top;
+
+    const oldZoom = zoomRef.current;
+    const factor = e.deltaY < 0 ? 1.1 : 0.9;
+    const nextZoom = Math.max(0.12, Math.min(6, oldZoom * factor));
+
+    const worldX = (mx - panRef.current.x) / oldZoom;
+    const worldY = (my - panRef.current.y) / oldZoom;
+
+    zoomRef.current = nextZoom;
+    panRef.current.x = mx - worldX * nextZoom;
+    panRef.current.y = my - worldY * nextZoom;
   };
 
-  const reset = () => {
-    zoomRef.current = 1;
-    panRef.current = { x: 0, y: 0, dragging: false, sx: 0, sy: 0 };
-    buildGraph();
-  };
-
-  const animate = () => {
+  const zoomAtCenter = (factor: number) => {
     const cx = sizeRef.current.w / 2;
     const cy = sizeRef.current.h / 2;
-    physicsRef.current = true;
-    bloomRef.current.clear();
-    const now = performance.now();
-    bloomStartRef.current = now;
-
-    nodesRef.current.forEach(n => {
-      n.x = cx + (Math.random() - 0.5) * 2;
-      n.y = cy + (Math.random() - 0.5) * 2;
-      n.vx = 0;
-      n.vy = 0;
-    });
-
-    const total = nodesRef.current.length;
-    nodesRef.current.forEach((n, i) => {
-      const angle = (i / total) * Math.PI * 2 + (Math.random() - 0.5) * 0.5;
-      const magnitude = 0.25 + n.conns * 0.05 + Math.random() * 0.1;
-      const duration = 2800 + Math.random() * 1400;
-      bloomRef.current.set(n.id, {
-        start: now + i * 18,
-        angle,
-        magnitude,
-        duration,
-      });
-    });
+    const oldZoom = zoomRef.current;
+    const nextZoom = Math.max(0.12, Math.min(6, oldZoom * factor));
+    const worldX = (cx - panRef.current.x) / oldZoom;
+    const worldY = (cy - panRef.current.y) / oldZoom;
+    zoomRef.current = nextZoom;
+    panRef.current.x = cx - worldX * nextZoom;
+    panRef.current.y = cy - worldY * nextZoom;
   };
 
-  const togglePhysics = () => { physicsRef.current = !physicsRef.current; };
+  const resetView = () => {
+    zoomRef.current = 1;
+    panRef.current = { x: 0, y: 0, dragging: false, sx: 0, sy: 0 };
+    buildGraph(false);
+    startTimelapse();
+  };
 
-  const inputStyle = { width: '100%', accentColor: 'var(--accent)', margin: 0 };
-  const labelStyle = { fontSize: 10, color: 'var(--text-dim)', marginBottom: 4, display: 'flex', justifyContent: 'space-between', alignItems: 'center' as const };
+  const togglePhysics = () => {
+    physicsRef.current = !physicsRef.current;
+    setIsPhysicsRunning(physicsRef.current);
+  };
+
+  const addColorGroup = () => {
+    const nextColor = DEFAULT_GROUP_COLORS[settings.colorGroups.length % DEFAULT_GROUP_COLORS.length];
+    setSettings((prev) => ({
+      ...prev,
+      colorGroups: [
+        ...prev.colorGroups,
+        { id: `grp-${Date.now()}`, query: '', color: nextColor },
+      ],
+    }));
+  };
+
+  const sliderStyle = { width: '100%', accentColor: '#3b82f6', margin: 0, cursor: 'pointer' };
 
   return (
-    <div className="fixed inset-0 animate-fade-in" style={{ zIndex: 100, background: 'var(--bg-deep)' }}>
-      <canvas ref={canvasRef}
-        onMouseDown={handleDown} onMouseMove={handleMove} onMouseUp={handleUp}
-        onClick={handleClick} onWheel={handleWheel}
-        style={{ display: 'block' }} />
+    <div className="fixed inset-0 animate-fade-in" style={{ zIndex: 100, background: 'var(--bg-base)' }}>
+      <canvas
+        ref={canvasRef}
+        onMouseDown={handleDown}
+        onMouseMove={handleMove}
+        onMouseUp={handleUp}
+        onMouseLeave={handleUp}
+        onWheel={handleWheel}
+        style={{ display: 'block', width: '100%', height: '100%' }}
+      />
 
-      {/* Header */}
-      <div className="flex items-center justify-between" style={{ position: 'absolute', top: 0, left: 0, right: 0, padding: '10px 16px', background: 'color-mix(in srgb, var(--bg-base) 92%, transparent)', borderBottom: '1px solid var(--border)', zIndex: 10 }}>
-        <div className="flex items-center gap-3">
-          <button onClick={() => setShowSettings(!showSettings)} title={t('graph.settings')}
-            style={{ background: 'none', border: 'none', color: showSettings ? 'var(--text)' : 'var(--text-dim)', cursor: 'pointer', display: 'flex', padding: 0, transition: 'color 0.2s' }}
-            onMouseEnter={e => { e.currentTarget.style.color = 'var(--text)'; }}
-            onMouseLeave={e => { if (!showSettings) e.currentTarget.style.color = 'var(--text-dim)'; }}>
-            <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <circle cx="12" cy="12" r="3"></circle>
-              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
-            </svg>
+      {/* Top-Right Close + Settings Controls */}
+      <div
+        style={{
+          position: 'absolute',
+          top: 14,
+          right: 14,
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'flex-end',
+          gap: 8,
+          zIndex: 20,
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <button
+            onClick={() => setShowControls((v) => !v)}
+            title={t('graph.settings')}
+            style={{
+              width: 32,
+              height: 32,
+              borderRadius: 6,
+              background: showControls ? 'var(--bg-elevated)' : 'var(--bg-surface)',
+              border: '1px solid var(--border)',
+              color: showControls ? '#3b82f6' : 'var(--text-secondary)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              cursor: 'pointer',
+              boxShadow: '0 2px 8px rgba(0,0,0,0.2)',
+            }}
+          >
+            <Settings size={15} />
           </button>
-          <FlintLogo size={14} />
-          <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)' }}>{t('graph.title')}</span>
-          <span style={{ fontSize: 10, color: 'var(--text-dim)', background: 'var(--bg-surface)', padding: '2px 8px', borderRadius: 4, border: '1px solid var(--border)' }}>
-            {t('graph.nodesAndLinks', { nodes: graphStats.nodes, edges: graphStats.edges })}
-          </span>
+
+          <button
+            onClick={() => dispatch({ type: 'TOGGLE_GRAPH_VIEW' })}
+            title="Close Graph (Esc)"
+            style={{
+              width: 32,
+              height: 32,
+              borderRadius: 6,
+              background: 'var(--bg-surface)',
+              border: '1px solid var(--border)',
+              color: 'var(--text-secondary)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              cursor: 'pointer',
+              boxShadow: '0 2px 8px rgba(0,0,0,0.2)',
+            }}
+          >
+            <X size={16} />
+          </button>
         </div>
-        <button onClick={() => dispatch({ type: 'TOGGLE_GRAPH_VIEW' })}
-          style={{ background: 'none', border: 'none', color: 'var(--text-dim)', cursor: 'pointer', display: 'flex' }}
-          onMouseEnter={e => { e.currentTarget.style.color = 'var(--text)'; }}
-          onMouseLeave={e => { e.currentTarget.style.color = 'var(--text-dim)'; }}>
-          <X size={18} />
-        </button>
+
+        {/* Collapsible Graph Controls Drawer */}
+        {showControls && (
+          <div
+            style={{
+              width: 280,
+              maxHeight: 'calc(100vh - 80px)',
+              overflowY: 'auto',
+              background: 'var(--bg-surface)',
+              border: '1px solid var(--border)',
+              borderRadius: 8,
+              boxShadow: '0 10px 30px rgba(0,0,0,0.35)',
+              color: 'var(--text)',
+              fontSize: 12,
+            }}
+          >
+            {/* Section 1: Filters */}
+            <SectionHeader
+              title="Filters"
+              open={openSections.filters}
+              onToggle={() => toggleSection('filters')}
+            />
+            {openSections.filters && (
+              <div style={{ padding: '4px 14px 12px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    background: 'var(--bg-deep)',
+                    border: '1px solid var(--border)',
+                    borderRadius: 6,
+                    padding: '5px 8px',
+                  }}
+                >
+                  <Search size={13} style={{ color: 'var(--text-dim)', flexShrink: 0 }} />
+                  <input
+                    type="text"
+                    placeholder={t('graph.filterPlaceholder')}
+                    value={filterQuery}
+                    onChange={(e) => setFilterQuery(e.target.value)}
+                    style={{
+                      background: 'none',
+                      border: 'none',
+                      color: 'var(--text)',
+                      fontSize: 12,
+                      outline: 'none',
+                      width: '100%',
+                    }}
+                  />
+                  {filterQuery && (
+                    <button
+                      onClick={() => setFilterQuery('')}
+                      style={{ background: 'none', border: 'none', color: 'var(--text-dim)', cursor: 'pointer', padding: 0 }}
+                    >
+                      <X size={12} />
+                    </button>
+                  )}
+                </div>
+
+                <ToggleRow
+                  label="Tags"
+                  checked={settings.showTags}
+                  onChange={(v) => setSettings((s) => ({ ...s, showTags: v }))}
+                />
+                <ToggleRow
+                  label="Orphans"
+                  checked={settings.showOrphans}
+                  onChange={(v) => setSettings((s) => ({ ...s, showOrphans: v }))}
+                />
+                <ToggleRow
+                  label="Existing files only"
+                  checked={!settings.showUnresolved}
+                  onChange={(v) => setSettings((s) => ({ ...s, showUnresolved: !v }))}
+                />
+              </div>
+            )}
+
+            {/* Section 2: Groups */}
+            <SectionHeader
+              title="Groups"
+              open={openSections.groups}
+              onToggle={() => toggleSection('groups')}
+            />
+            {openSections.groups && (
+              <div style={{ padding: '4px 14px 12px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {settings.colorGroups.map((grp) => (
+                  <div key={grp.id} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <input
+                      type="text"
+                      placeholder="folder, #tag, or text..."
+                      value={grp.query}
+                      onChange={(e) =>
+                        setSettings((s) => ({
+                          ...s,
+                          colorGroups: s.colorGroups.map((g) =>
+                            g.id === grp.id ? { ...g, query: e.target.value } : g
+                          ),
+                        }))
+                      }
+                      style={{
+                        flex: 1,
+                        background: 'var(--bg-deep)',
+                        border: '1px solid var(--border)',
+                        borderRadius: 5,
+                        padding: '4px 8px',
+                        color: 'var(--text)',
+                        fontSize: 11,
+                        outline: 'none',
+                      }}
+                    />
+                    <input
+                      type="color"
+                      value={grp.color}
+                      onChange={(e) =>
+                        setSettings((s) => ({
+                          ...s,
+                          colorGroups: s.colorGroups.map((g) =>
+                            g.id === grp.id ? { ...g, color: e.target.value } : g
+                          ),
+                        }))
+                      }
+                      style={{
+                        width: 22,
+                        height: 22,
+                        border: 'none',
+                        borderRadius: '50%',
+                        background: 'none',
+                        cursor: 'pointer',
+                        padding: 0,
+                      }}
+                    />
+                    <button
+                      onClick={() =>
+                        setSettings((s) => ({
+                          ...s,
+                          colorGroups: s.colorGroups.filter((g) => g.id !== grp.id),
+                        }))
+                      }
+                      style={{ background: 'none', border: 'none', color: 'var(--text-dim)', cursor: 'pointer', padding: 2 }}
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                  </div>
+                ))}
+                <button
+                  onClick={addColorGroup}
+                  style={{
+                    width: '100%',
+                    padding: '5px 0',
+                    background: '#3b82f6',
+                    border: 'none',
+                    borderRadius: 5,
+                    color: '#fff',
+                    fontSize: 11,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 4,
+                  }}
+                >
+                  <Plus size={12} /> New group
+                </button>
+              </div>
+            )}
+
+            {/* Section 3: Display */}
+            <SectionHeader
+              title="Display"
+              open={openSections.display}
+              onToggle={() => toggleSection('display')}
+            />
+            {openSections.display && (
+              <div style={{ padding: '4px 14px 12px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <ToggleRow
+                  label="Arrows"
+                  checked={settings.showArrows}
+                  onChange={(v) => setSettings((s) => ({ ...s, showArrows: v }))}
+                />
+                <SliderRow
+                  label="Text fade threshold"
+                  value={settings.textFadeThreshold.toFixed(1)}
+                  min={-3}
+                  max={3}
+                  step={0.1}
+                  numValue={settings.textFadeThreshold}
+                  onChange={(v) => setSettings((s) => ({ ...s, textFadeThreshold: v }))}
+                  style={sliderStyle}
+                />
+                <SliderRow
+                  label="Node size"
+                  value={settings.nodeSize.toFixed(1)}
+                  min={0.3}
+                  max={3}
+                  step={0.1}
+                  numValue={settings.nodeSize}
+                  onChange={(v) => setSettings((s) => ({ ...s, nodeSize: v }))}
+                  style={sliderStyle}
+                />
+                <SliderRow
+                  label="Link thickness"
+                  value={settings.linkThickness.toFixed(1)}
+                  min={0.2}
+                  max={3}
+                  step={0.1}
+                  numValue={settings.linkThickness}
+                  onChange={(v) => setSettings((s) => ({ ...s, linkThickness: v }))}
+                  style={sliderStyle}
+                />
+                <button
+                  onClick={startTimelapse}
+                  style={{
+                    width: '100%',
+                    padding: '6px 0',
+                    background: 'var(--bg-deep)',
+                    border: '1px solid var(--border)',
+                    borderRadius: 5,
+                    color: 'var(--text)',
+                    fontSize: 11,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 5,
+                  }}
+                >
+                  <Sparkles size={12} color="#3b82f6" /> Animate
+                </button>
+              </div>
+            )}
+
+            {/* Section 4: Forces */}
+            <SectionHeader
+              title="Forces"
+              open={openSections.forces}
+              onToggle={() => toggleSection('forces')}
+            />
+            {openSections.forces && (
+              <div style={{ padding: '4px 14px 12px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <SliderRow
+                  label="Center force"
+                  value={settings.centerForce.toFixed(2)}
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  numValue={settings.centerForce}
+                  onChange={(v) => setSettings((s) => ({ ...s, centerForce: v }))}
+                  style={sliderStyle}
+                />
+                <SliderRow
+                  label="Repel force"
+                  value={settings.repelForce.toFixed(1)}
+                  min={1}
+                  max={20}
+                  step={0.5}
+                  numValue={settings.repelForce}
+                  onChange={(v) => setSettings((s) => ({ ...s, repelForce: v }))}
+                  style={sliderStyle}
+                />
+                <SliderRow
+                  label="Link force"
+                  value={settings.linkForce.toFixed(2)}
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  numValue={settings.linkForce}
+                  onChange={(v) => setSettings((s) => ({ ...s, linkForce: v }))}
+                  style={sliderStyle}
+                />
+                <SliderRow
+                  label="Link distance"
+                  value={`${settings.linkDistance}`}
+                  min={50}
+                  max={500}
+                  step={10}
+                  numValue={settings.linkDistance}
+                  onChange={(v) => setSettings((s) => ({ ...s, linkDistance: v }))}
+                  style={sliderStyle}
+                />
+                <button
+                  onClick={() => setSettings(DEFAULT_SETTINGS)}
+                  style={{
+                    width: '100%',
+                    padding: '5px 0',
+                    background: 'none',
+                    border: '1px solid var(--border)',
+                    borderRadius: 5,
+                    color: 'var(--text-muted)',
+                    fontSize: 11,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Restore default settings
+                </button>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
-      {/* Settings Panel */}
-      {showSettings && (
-        <div style={{ position: 'absolute', top: 48, left: 16, width: 260, background: 'color-mix(in srgb, var(--bg-surface) 96%, transparent)', border: '1px solid var(--border)', borderRadius: 8, padding: '12px 16px', zIndex: 10, maxHeight: 'calc(100vh - 100px)', overflowY: 'auto', backdropFilter: 'blur(8px)', boxShadow: '0 4px 20px rgba(0,0,0,0.4)' }}>
-          
-          <div style={{ marginBottom: 12 }}>
-            <div style={labelStyle}><span>{t('graph.search')}</span></div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'var(--bg-deep)', border: '1px solid var(--border)', borderRadius: 4, padding: '4px 8px' }}>
-              <Search size={12} style={{ color: 'var(--text-dim)', flexShrink: 0 }} />
-              <input type="text" placeholder={t('graph.filterPlaceholder')} value={filterQuery}
-                onChange={e => setFilterQuery(e.target.value)}
-                style={{ background: 'none', border: 'none', color: 'var(--text)', fontSize: 11, outline: 'none', width: '100%' }} />
-            </div>
-          </div>
+      {/* Bottom-Left Subtle Stats & Zoom Pill */}
+      <div
+        style={{
+          position: 'absolute',
+          bottom: 14,
+          left: 14,
+          display: 'flex',
+          alignItems: 'center',
+          gap: 8,
+          background: 'var(--bg-surface)',
+          border: '1px solid var(--border)',
+          borderRadius: 6,
+          padding: '4px 10px',
+          fontSize: 11,
+          color: 'var(--text-muted)',
+          zIndex: 20,
+        }}
+      >
+        <span>{t('graph.nodesAndLinks', { nodes: graphStats.nodes, edges: graphStats.edges })}</span>
+      </div>
 
-          <div style={{ marginBottom: 12 }}>
-            <div style={labelStyle}><span>{t('graph.depth')}</span> <span>{depthFilter === 0 ? '∞' : depthFilter}</span></div>
-            <input type="range" min={0} max={6} value={depthFilter}
-              onChange={e => setDepthFilter(parseInt(e.target.value))}
-              style={inputStyle} />
-          </div>
-
-          <div style={{ marginBottom: 12 }}>
-            <div style={labelStyle}><span>{t('graph.lineVisibility')}</span> <span>{Math.round(edgeOpacity * 100)}%</span></div>
-            <input type="range" min={0.1} max={1} step={0.05} value={edgeOpacity}
-              onChange={e => setEdgeOpacity(parseFloat(e.target.value))}
-              style={inputStyle} />
-          </div>
-
-          <div style={{ marginBottom: 12 }}>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 10, color: 'var(--text-secondary)', cursor: 'pointer' }}>
-              <input type="checkbox" checked={showAllLabels} onChange={e => setShowAllLabels(e.target.checked)} style={{ accentColor: 'var(--accent)' }} />
-              {t('graph.showAllTitles')}
-            </label>
-          </div>
-
-          <div style={{ borderBottom: '1px solid var(--border)', margin: '8px 0' }}></div>
-
-          <div style={{ marginBottom: 12 }}>
-            <div style={labelStyle}><span>{t('graph.nodeScale')}</span> <span>{nodeScale.toFixed(1)}</span></div>
-            <input type="range" min={0.5} max={4.0} step={0.1} value={nodeScale}
-              onChange={e => setNodeScale(parseFloat(e.target.value))}
-              style={inputStyle} />
-          </div>
-
-          <div style={{ marginBottom: 12 }}>
-            <div style={labelStyle}><span>{t('graph.linkDistance')}</span> <span>{linkDistance}px</span></div>
-            <input type="range" min={100} max={600} step={10} value={linkDistance}
-              onChange={e => setLinkDistance(parseInt(e.target.value))}
-              style={inputStyle} />
-          </div>
-
-          <div style={{ marginBottom: 12 }}>
-            <div style={labelStyle}><span>{t('graph.centerGravity')}</span> <span>{centerForce.toFixed(4)}</span></div>
-            <input type="range" min={0.0005} max={0.0050} step={0.0001} value={centerForce}
-              onChange={e => setCenterForce(parseFloat(e.target.value))}
-              style={inputStyle} />
-          </div>
-
-          <div style={{ marginBottom: 12 }}>
-            <div style={labelStyle}><span>{t('graph.groupPull')}</span> <span>{groupPull.toFixed(3)}</span></div>
-            <input type="range" min={0.001} max={0.015} step={0.001} value={groupPull}
-              onChange={e => setGroupPull(parseFloat(e.target.value))}
-              style={inputStyle} />
-          </div>
-
-          <div style={{ marginBottom: 12 }}>
-            <div style={labelStyle}><span>{t('graph.groupSpread')}</span> <span>{groupSpread}px</span></div>
-            <input type="range" min={140} max={520} step={10} value={groupSpread}
-              onChange={e => setGroupSpread(parseInt(e.target.value))}
-              style={inputStyle} />
-          </div>
-
-          <div style={{ borderBottom: '1px solid var(--border)', margin: '8px 0' }}></div>
-
-          <div style={{ marginBottom: 8 }}>
-            <div style={labelStyle}><span>{t('graph.colorGroups')}</span></div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'var(--bg-deep)', border: '1px solid var(--border)', borderRadius: 4, padding: '4px 8px' }}>
-              <Palette size={12} style={{ color: 'var(--text-dim)', flexShrink: 0 }} />
-              <select value={selectedGroup} onChange={e => setSelectedGroup(e.target.value)} style={{ background: 'var(--bg-deep)', color: 'var(--text)', border: 'none', fontSize: 11, outline: 'none', width: '100%' }}>
-                {['root', ...state.folders.map(folder => `folder:${folder.name}`)].map(group => (
-                  <option key={group} value={group}>{group.replace(/^folder:/, '')}</option>
-                ))}
-              </select>
-              <input
-                type="color"
-                value={groupColors[selectedGroup] || '#8fa1bf'}
-                onChange={e => setGroupColors(prev => ({ ...prev, [selectedGroup]: e.target.value }))}
-                style={{ width: 20, height: 20, border: 'none', background: 'none', padding: 0, cursor: 'pointer' }}
-              />
-            </div>
-            <button
-              onClick={() => setGroupColors(prev => {
-                const next = { ...prev };
-                delete next[selectedGroup];
-                return next;
-              })}
-              style={{ background: 'none', border: 'none', color: 'var(--text-dim)', cursor: 'pointer', fontSize: 9, marginTop: 4, padding: 0, opacity: 0.8 }}
-              onMouseEnter={e => e.currentTarget.style.opacity = '1'}
-              onMouseLeave={e => e.currentTarget.style.opacity = '0.8'}
-            >
-              {t('graph.clearColor')}
-            </button>
-          </div>
-
-          <div style={{ borderBottom: '1px solid var(--border)', margin: '8px 0' }}></div>
-
-          <button 
-            onClick={animate} 
-            style={{ width: '100%', padding: '6px 0', fontSize: 10, color: 'var(--text-secondary)', background: 'var(--bg-deep)', border: '1px solid var(--border)', borderRadius: 4, cursor: 'pointer', transition: 'all 0.2s' }}
-            onMouseEnter={e => { e.currentTarget.style.background = 'var(--bg-elevated)'; e.currentTarget.style.color = 'var(--text)'; }}
-            onMouseLeave={e => { e.currentTarget.style.background = 'var(--bg-deep)'; e.currentTarget.style.color = 'var(--text-secondary)'; }}
-          >
-            {t('graph.burstAnimation')}
-          </button>
-        </div>
-      )}
-
-      {/* Controls */}
-      <div style={{ position: 'absolute', top: 48, right: 16, display: 'flex', flexDirection: 'column', gap: 2, background: 'color-mix(in srgb, var(--bg-surface) 92%, transparent)', border: '1px solid var(--border)', borderRadius: 8, padding: 4, zIndex: 10 }}>
-        {[
-          { icon: <ZoomIn size={14} />, action: () => { zoomRef.current = Math.min(5, zoomRef.current + 0.2); }, title: t('graph.zoomIn') },
-          { icon: <ZoomOut size={14} />, action: () => { zoomRef.current = Math.max(0.15, zoomRef.current - 0.2); }, title: t('graph.zoomOut') },
-          { icon: <RotateCcw size={14} />, action: reset, title: t('graph.reset') },
-          { icon: physicsRef.current ? <Pause size={14} /> : <Play size={14} />, action: togglePhysics, title: physicsRef.current ? t('graph.pausePhysics') : t('graph.resumePhysics') },
-        ].map((btn, i) => (
-          <button key={i} onClick={btn.action} title={btn.title}
-            style={{ width: 32, height: 32, background: 'none', border: 'none', color: 'var(--text-dim)', cursor: 'pointer', borderRadius: 6, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-            onMouseEnter={e => { e.currentTarget.style.background = 'var(--bg-elevated)'; e.currentTarget.style.color = 'var(--text)'; }}
-            onMouseLeave={e => { e.currentTarget.style.background = 'none'; e.currentTarget.style.color = 'var(--text-dim)'; }}>
-            {btn.icon}
-          </button>
-        ))}
+      {/* Bottom-Right Zoom & Physics Pill */}
+      <div
+        style={{
+          position: 'absolute',
+          bottom: 14,
+          right: 14,
+          display: 'flex',
+          alignItems: 'center',
+          gap: 2,
+          background: 'var(--bg-surface)',
+          border: '1px solid var(--border)',
+          borderRadius: 6,
+          padding: 3,
+          zIndex: 20,
+        }}
+      >
+        <button onClick={() => zoomAtCenter(1.2)} title={t('graph.zoomIn')} style={miniBtnStyle}>
+          <ZoomIn size={14} />
+        </button>
+        <button onClick={() => zoomAtCenter(0.83)} title={t('graph.zoomOut')} style={miniBtnStyle}>
+          <ZoomOut size={14} />
+        </button>
+        <button onClick={resetView} title={t('graph.reset')} style={miniBtnStyle}>
+          <RotateCcw size={14} />
+        </button>
+        <button
+          onClick={togglePhysics}
+          title={isPhysicsRunning ? t('graph.pausePhysics') : t('graph.resumePhysics')}
+          style={{ ...miniBtnStyle, color: isPhysicsRunning ? 'var(--text-secondary)' : '#3b82f6' }}
+        >
+          {isPhysicsRunning ? <Pause size={14} /> : <Play size={14} />}
+        </button>
       </div>
     </div>
   );
 }
+
+function SectionHeader({ title, open, onToggle }: { title: string; open: boolean; onToggle: () => void }) {
+  return (
+    <button
+      onClick={onToggle}
+      style={{
+        width: '100%',
+        display: 'flex',
+        alignItems: 'center',
+        gap: 6,
+        padding: '10px 12px',
+        background: 'none',
+        border: 'none',
+        borderTop: '1px solid var(--border)',
+        color: 'var(--text)',
+        fontSize: 12,
+        fontWeight: 600,
+        cursor: 'pointer',
+        textAlign: 'left',
+      }}
+    >
+      {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+      <span>{title}</span>
+    </button>
+  );
+}
+
+function ToggleRow({ label, checked, onChange }: { label: string; checked: boolean; onChange: (val: boolean) => void }) {
+  return (
+    <label
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        cursor: 'pointer',
+        color: 'var(--text-secondary)',
+        fontSize: 12,
+      }}
+    >
+      <span>{label}</span>
+      <input
+        type="checkbox"
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+        style={{ accentColor: '#3b82f6', cursor: 'pointer' }}
+      />
+    </label>
+  );
+}
+
+function SliderRow({
+  label,
+  value,
+  min,
+  max,
+  step,
+  numValue,
+  onChange,
+  style,
+}: {
+  label: string;
+  value: string;
+  min: number;
+  max: number;
+  step: number;
+  numValue: number;
+  onChange: (val: number) => void;
+  style: React.CSSProperties;
+}) {
+  return (
+    <div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-secondary)', fontSize: 11, marginBottom: 3 }}>
+        <span>{label}</span>
+        <span style={{ color: 'var(--text-muted)' }}>{value}</span>
+      </div>
+      <input
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={numValue}
+        onChange={(e) => onChange(parseFloat(e.target.value))}
+        style={style}
+      />
+    </div>
+  );
+}
+
+const miniBtnStyle: React.CSSProperties = {
+  width: 28,
+  height: 28,
+  background: 'none',
+  border: 'none',
+  color: 'var(--text-secondary)',
+  cursor: 'pointer',
+  borderRadius: 4,
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+};
