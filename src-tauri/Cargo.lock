@@ -814,7 +814,7 @@ dependencies = [
 
 [[package]]
 name = "flint"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "reqwest 0.12.28",
  "serde",

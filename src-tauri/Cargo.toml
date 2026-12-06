@@ -1,6 +1,6 @@
 [package]
 name = "flint"
-version = "2.1.0"
+version = "2.1.1"
 description = "Local AI Knowledge Base"
 authors = ["Flint Contributors"]
 edition = "2021"
