@@ -1,8 +1,10 @@
+use futures_util::StreamExt;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
+use tauri::ipc::Channel;
 
 const DEFAULT_OLLAMA_URL: &str = "http://127.0.0.1:11434";
 
@@ -65,6 +67,12 @@ pub struct ChatResponse {
     pub actions: Option<Vec<Value>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase", tag = "event", content = "data")]
+pub enum ChatStreamEvent {
+    Chunk { content: String },
 }
 
 fn http_client(timeout_secs: u64) -> Result<Client, String> {
@@ -500,14 +508,16 @@ async fn call_ollama_chat(
     messages: &[Value],
     temperature: f64,
     max_tokens: u32,
+    stream_to: Option<&Channel<ChatStreamEvent>>,
 ) -> Result<String, String> {
+    let should_stream = stream_to.is_some();
     let client = http_client(180)?;
     let resp = client
         .post(format!("{}/api/chat", ollama_url))
         .json(&json!({
             "model": model,
             "messages": messages,
-            "stream": false,
+            "stream": should_stream,
             "options": {
                 "temperature": temperature,
                 "num_ctx": 8192,
@@ -533,6 +543,54 @@ async fn call_ollama_chat(
             ));
         }
         return Err(err_msg);
+    }
+
+    if let Some(channel) = stream_to {
+        let mut full_content = String::new();
+        let mut buffer = String::new();
+        let mut stream = resp.bytes_stream();
+        while let Some(chunk_res) = stream.next().await {
+            let bytes = chunk_res.map_err(|e| format!("Ollama stream error: {}", e))?;
+            buffer.push_str(&String::from_utf8_lossy(&bytes));
+            while let Some(pos) = buffer.find('\n') {
+                let line = buffer[..pos].trim().to_string();
+                buffer.drain(..=pos);
+                if line.is_empty() {
+                    continue;
+                }
+                if let Ok(data) = serde_json::from_str::<Value>(&line) {
+                    if let Some(token) = data
+                        .get("message")
+                        .and_then(|m| m.get("content"))
+                        .and_then(|c| c.as_str())
+                    {
+                        if !token.is_empty() {
+                            full_content.push_str(token);
+                            let _ = channel.send(ChatStreamEvent::Chunk {
+                                content: token.to_string(),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        if !buffer.trim().is_empty() {
+            if let Ok(data) = serde_json::from_str::<Value>(buffer.trim()) {
+                if let Some(token) = data
+                    .get("message")
+                    .and_then(|m| m.get("content"))
+                    .and_then(|c| c.as_str())
+                {
+                    if !token.is_empty() {
+                        full_content.push_str(token);
+                        let _ = channel.send(ChatStreamEvent::Chunk {
+                            content: token.to_string(),
+                        });
+                    }
+                }
+            }
+        }
+        return Ok(full_content);
     }
 
     let data: Value = resp
@@ -626,9 +684,12 @@ pub async fn ai_models(
     Ok(Vec::new())
 }
 
-/// Executes an AI chat request against Ollama, OpenAI/compatible, Gemini, or built-in fallback.
+/// Executes an AI chat request against Ollama (streaming), OpenAI/compatible, Gemini, or built-in fallback.
 #[tauri::command]
-pub async fn ai_chat(request: ChatRequest) -> Result<ChatResponse, String> {
+pub async fn ai_chat(
+    request: ChatRequest,
+    on_event: Channel<ChatStreamEvent>,
+) -> Result<ChatResponse, String> {
     let provider = request
         .settings
         .provider
@@ -714,7 +775,16 @@ pub async fn ai_chat(request: ChatRequest) -> Result<ChatResponse, String> {
             } else {
                 temperature
             };
-            call_ollama_chat(&ollama_url, model, &messages, temp, max_output_tokens).await
+            let stream_channel = if edit_request { None } else { Some(&on_event) };
+            call_ollama_chat(
+                &ollama_url,
+                model,
+                &messages,
+                temp,
+                max_output_tokens,
+                stream_channel,
+            )
+            .await
         }
         "openai" | "openai-compatible" => {
             if api_key.is_empty() {
