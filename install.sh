@@ -10,7 +10,6 @@ FLINT_HOME="${FLINT_HOME:-$HOME/.flint}"
 FLINT_APP="$FLINT_HOME/app"
 FLINT_SOURCE_CACHE="$FLINT_HOME/source"
 FLINT_BIN="$FLINT_HOME/bin"
-FLINT_VENV="$FLINT_HOME/venv"
 
 YES_MODE=false
 NON_INTERACTIVE=false
@@ -50,21 +49,34 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     --source-dir)
-      LOCAL_SOURCE_OVERRIDE="$2"
+      LOCAL_SOURCE_OVERRIDE="${2:-}"
       shift 2
       ;;
     --branch)
-      REPO_BRANCH="$2"
+      REPO_BRANCH="${2:-main}"
       REPO_ARCHIVE_URL="https://github.com/${REPO_OWNER}/${REPO_NAME}/archive/refs/heads/${REPO_BRANCH}.tar.gz"
       shift 2
       ;;
-    --install-dir)
-      FLINT_HOME="$2"
-      FLINT_APP="$FLINT_HOME/app"
-      FLINT_SOURCE_CACHE="$FLINT_HOME/source"
-      FLINT_BIN="$FLINT_HOME/bin"
-      FLINT_VENV="$FLINT_HOME/venv"
-      shift 2
+    -h|--help)
+      cat <<'HELP'
+Flint Desktop Installer
+
+Usage:
+  install.sh [options]
+
+Options:
+  -y, --yes               Auto-confirm prompts
+  --release               Install from Latest Release (default in non-interactive)
+  --main                  Install from rolling main pre-release (fallback to source)
+  --channel <name>        Install channel: release | main
+  --build-from-source     Force local Node + Rust/Tauri compilation
+  --source-dir <path>     Build from a local Flint repository directory
+  --branch <name>         Git branch for source builds (default: main)
+  --force                 Reinstall even if already on the target version
+  --non-interactive       Disable interactive prompts
+  -h, --help              Show this help
+HELP
+      exit 0
       ;;
     *)
       shift
@@ -72,275 +84,68 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-if [ "${FLINT_NON_INTERACTIVE:-}" = "1" ] || [ "${CI:-}" = "true" ]; then
-  NON_INTERACTIVE=true
-  YES_MODE=true
-fi
-
-BOLD=''
-DIM=''
-GREEN=''
-YELLOW=''
-RED=''
-CYAN=''
-NC=''
 if [ -t 1 ]; then
-  BOLD='\033[1m'
-  DIM='\033[2m'
-  GREEN='\033[0;32m'
-  YELLOW='\033[0;33m'
-  RED='\033[0;31m'
-  CYAN='\033[0;36m'
-  NC='\033[0m'
+  RED=$'\033[0;31m'
+  GREEN=$'\033[0;32m'
+  YELLOW=$'\033[1;33m'
+  CYAN=$'\033[0;36m'
+  DIM=$'\033[2m'
+  NC=$'\033[0m'
+else
+  RED="" GREEN="" YELLOW="" CYAN="" DIM="" NC=""
 fi
 
-say() { printf "%b\n" "$*"; }
-step() { say "${CYAN}[$1/8]${NC} $2"; }
-ok() { say "      OK  $1"; }
-warn() { say "      ${YELLOW}WARN${NC}  $1"; }
-fail() { say "${RED}ERROR:${NC} $1" >&2; exit 1; }
+say()  { printf "%s\n" "$*"; }
+step() { printf "%s[%s]%s %s\n" "${CYAN}" "$1" "${NC}" "$2"; }
+ok()   { printf "      %sOK%s  %s\n" "${GREEN}" "${NC}" "$*"; }
+warn() { printf "      %s!%s   %s\n" "${YELLOW}" "${NC}" "$*"; }
+fail() { printf "%sERROR:%s %s\n" "${RED}" "${NC}" "$*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
-
-ask() {
-  local prompt="$1"
-  local default="$2"
-  local answer
-  if [ "$YES_MODE" = true ] || [ "$NON_INTERACTIVE" = true ]; then
-    say "      ${DIM}$prompt [auto: $default]${NC}"
-    if [ "$default" = "y" ]; then return 0; else return 1; fi
-  fi
-  read -p "      $prompt [$(if [ "$default" = "y" ]; then echo "Y/n"; else echo "y/N"; fi)]: " answer
-  answer="${answer:-$default}"
-  if [[ "$answer" =~ ^[Yy]$ ]]; then
-    return 0
-  else
-    return 1
-  fi
-}
 
 print_header() {
   say ""
-  say "${CYAN}  ███████╗██╗     ██╗███╗   ██╗████████╗${NC}"
-  say "${CYAN}  ██╔════╝██║     ██║████╗  ██║╚══██╔══╝${NC}"
-  say "${CYAN}  █████╗  ██║     ██║██╔██╗ ██║   ██║   ${NC}"
-  say "${CYAN}  ██╔══╝  ██║     ██║██║╚██╗██║   ██║   ${NC}"
-  say "${CYAN}  ██║     ███████╗██║██║ ╚████║   ██║   ${NC}"
-  say "${CYAN}  ╚═╝     ╚══════╝╚═╝╚═╝  ╚═══╝   ╚═╝   ${NC}"
-  say "  ${DIM}Flint Desktop Installer v2.1.1${NC}"
-  say "  Local-first knowledge base with AI"
+  say "${CYAN}  Flint Desktop Installer v2.1.1${NC}"
+  say "${DIM}  Local-first knowledge base with AI (Rust / Tauri v2)${NC}"
   say ""
 }
 
-check_node() {
-  step 1 "Checking Node.js & npm environment"
-  have node || fail "Node.js 18+ is required. Install it from https://nodejs.org and rerun this installer."
-  have npm || fail "npm is required and should be installed with Node.js."
-
-  node_major="$(node -p "process.versions.node.split('.')[0]" 2>/dev/null || echo 0)"
-  if [ "$node_major" -lt 18 ]; then
-    fail "Node.js 18+ is required. Found $(node -v)."
+choose_install_channel() {
+  if [ -n "$LOCAL_SOURCE_OVERRIDE" ] || [ -n "${FLINT_SOURCE_DIR:-}" ]; then
+    INSTALL_CHANNEL="main"
+    return
   fi
-
-  ok "Node.js $(node -v)"
-  ok "npm $(npm -v)"
-}
-
-check_rust() {
-  step 2 "Checking Rust toolchain for Tauri build"
-  if ! have cargo || ! have rustc; then
-    fail "Rust (cargo/rustc) is required to build Flint from source. Install from https://rustup.rs"
+  if [ -n "$INSTALL_CHANNEL" ]; then
+    return
   fi
-  ok "$(rustc --version)"
-  ok "$(cargo --version)"
-}
-
-try_binary_install() {
-  if [ "$BUILD_FROM_SOURCE" = true ] || [ -n "$LOCAL_SOURCE_OVERRIDE" ]; then
-    return 1
+  if [ "$BUILD_FROM_SOURCE" = true ]; then
+    INSTALL_CHANNEL="main"
+    return
   fi
-
-  if ! have curl; then
-    return 1
+  if [ "$YES_MODE" = true ] || [ "$NON_INTERACTIVE" = true ]; then
+    INSTALL_CHANNEL="release"
+    say "      ${DIM}Install source [auto: 1) Latest Release]${NC}"
+    return
   fi
-
-  local arch os
-  arch="$(uname -m)"
-  os="$(uname -s)"
-  if [ "$os" != "Linux" ] || [ "$arch" != "x86_64" ]; then
-    return 1
-  fi
-
-  local api_url="https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/releases/latest"
-  if [ "$INSTALL_CHANNEL" = "main" ]; then
-    step 1 "Checking for rolling main prebuilt Flint desktop binary"
-    api_url="https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/releases/tags/rolling-main"
+  if [ -r /dev/tty ]; then
+    say "  Select installation source:"
+    say "    ${CYAN}1)${NC} Latest Release ${DIM}(Recommended — prebuilt binary, fast)${NC}"
+    say "    ${CYAN}2)${NC} main branch    ${DIM}(Rolling main prebuilt binary, fallback to source)${NC}"
+    local choice=""
+    read -r -p "  Choice [1/2, default 1]: " choice </dev/tty || choice="1"
+    case "${choice:-1}" in
+      2|main|Main|MAIN) INSTALL_CHANNEL="main" ;;
+      *) INSTALL_CHANNEL="release" ;;
+    esac
+    say ""
   else
-    step 1 "Checking for official pre-packaged Flint desktop binary"
+    INSTALL_CHANNEL="release"
   fi
-  local release_json
-  release_json="$(curl -fsSL -H "User-Agent: Flint-Installer" "$api_url" 2>/dev/null || true)"
-
-  if [ -z "$release_json" ]; then
-    return 1
-  fi
-
-  local appimage_url latest_tag published_at version_key current_version
-  latest_tag="$(printf "%s" "$release_json" | grep -o '"tag_name": *"[^"]*"' | head -n 1 | cut -d '"' -f 4 || true)"
-  published_at="$(printf "%s" "$release_json" | grep -o '"published_at": *"[^"]*"' | head -n 1 | cut -d '"' -f 4 || true)"
-  appimage_url="$(printf "%s" "$release_json" | grep -o '"browser_download_url": *"[^"]*\.AppImage"' | head -n 1 | cut -d '"' -f 4 || true)"
-
-  if [ -z "$appimage_url" ]; then
-    ok "No standalone AppImage on ${INSTALL_CHANNEL:-latest} release, falling back to source build"
-    return 1
-  fi
-
-  version_key="$latest_tag"
-  if [ "$latest_tag" = "rolling-main" ] && [ -n "$published_at" ]; then
-    version_key="rolling-main-${published_at}"
-  fi
-
-  current_version=""
-  [ -f "$FLINT_HOME/.version" ] && current_version="$(cat "$FLINT_HOME/.version" 2>/dev/null || true)"
-
-  if [ -n "$version_key" ] && [ "$current_version" = "$version_key" ] && [ -x "$FLINT_APP/Flint.AppImage" ] && [ "$FORCE_INSTALL" = false ]; then
-    ok "Flint is already up to date ($version_key)"
-    return 0
-  fi
-
-  if [ -n "$current_version" ] && [ -n "$version_key" ]; then
-    say "      Updating Flint ($current_version -> $version_key)..."
-  else
-    say "      Found standalone Linux AppImage: $appimage_url"
-  fi
-
-  mkdir -p "$FLINT_BIN" "$FLINT_APP"
-  say "      Downloading Flint standalone desktop app..."
-  curl -fsSL "$appimage_url" -o "$FLINT_APP/Flint.AppImage.tmp"
-  chmod +x "$FLINT_APP/Flint.AppImage.tmp"
-  # Clean up any previous source-build runtime if switching from source to binary
-  rm -rf "$FLINT_APP/node_modules" "$FLINT_APP/dist" "$FLINT_APP/main.cjs" "$FLINT_APP/package.json" 2>/dev/null || true
-  mv -f "$FLINT_APP/Flint.AppImage.tmp" "$FLINT_APP/Flint.AppImage"
-
-  # Create launcher with subcommands + automatic FUSE fallback
-  cat > "$FLINT_BIN/flint" <<LAUNCHER
-#!/usr/bin/env bash
-set -e
-FLINT_HOME="\${FLINT_HOME:-$FLINT_HOME}"
-FLINT_BIN="\${FLINT_BIN:-$FLINT_BIN}"
-APPIMAGE="$FLINT_APP/Flint.AppImage"
-
-case "\${1:-}" in
-  update)
-    shift
-    exec "\$FLINT_BIN/flint-update" "\$@"
-    ;;
-  uninstall)
-    shift
-    exec "\$FLINT_BIN/flint-uninstall" "\$@"
-    ;;
-  version|--version|-v)
-    if [ -f "\$FLINT_HOME/.version" ]; then
-      cat "\$FLINT_HOME/.version"
-    else
-      echo "unknown"
-    fi
-    exit 0
-    ;;
-esac
-
-if [ ! -x "\$APPIMAGE" ]; then
-  echo "Flint binary is missing. Reinstall with: curl -fsSL https://raw.githubusercontent.com/${REPO_OWNER}/${REPO_NAME}/${REPO_BRANCH}/install.sh | bash" >&2
-  exit 1
-fi
-if ldconfig -p 2>/dev/null | grep -q "libfuse.so.2" || [ -e /usr/lib/libfuse.so.2 ] || [ -e /lib/x86_64-linux-gnu/libfuse.so.2 ]; then
-  exec "\$APPIMAGE" "\$@"
-else
-  exec "\$APPIMAGE" --appimage-extract-and-run "\$@"
-fi
-LAUNCHER
-  chmod +x "$FLINT_BIN/flint"
-
-  # Download logo, updater, and uninstaller
-  curl -fsSL "https://raw.githubusercontent.com/${REPO_OWNER}/${REPO_NAME}/${REPO_BRANCH}/public/flint-logo.png" -o "$FLINT_APP/icon.png" 2>/dev/null || true
-  curl -fsSL "https://raw.githubusercontent.com/${REPO_OWNER}/${REPO_NAME}/${REPO_BRANCH}/uninstall.sh" -o "$FLINT_HOME/uninstall.sh" 2>/dev/null || true
-  curl -fsSL "https://raw.githubusercontent.com/${REPO_OWNER}/${REPO_NAME}/${REPO_BRANCH}/update.sh" -o "$FLINT_HOME/update.sh" 2>/dev/null || true
-  chmod +x "$FLINT_HOME/uninstall.sh" "$FLINT_HOME/update.sh" 2>/dev/null || true
-
-  # XDG icon registration across standard sizes
-  if [ -f "$FLINT_APP/icon.png" ]; then
-    mkdir -p "$HOME/.local/share/pixmaps" 2>/dev/null || true
-    cp "$FLINT_APP/icon.png" "$HOME/.local/share/pixmaps/flint.png" 2>/dev/null || true
-    cp "$FLINT_APP/icon.png" "$HOME/.local/share/pixmaps/flint-desktop.png" 2>/dev/null || true
-    for s in 16 24 32 48 64 128 256 512; do
-      mkdir -p "$HOME/.local/share/icons/hicolor/${s}x${s}/apps" 2>/dev/null || true
-      cp "$FLINT_APP/icon.png" "$HOME/.local/share/icons/hicolor/${s}x${s}/apps/flint.png" 2>/dev/null || true
-      cp "$FLINT_APP/icon.png" "$HOME/.local/share/icons/hicolor/${s}x${s}/apps/flint-desktop.png" 2>/dev/null || true
-    done
-    have gtk-update-icon-cache && gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
-  fi
-
-  # Desktop launcher
-  if [ -d "$HOME/.local/share/applications" ] || mkdir -p "$HOME/.local/share/applications" 2>/dev/null; then
-    cat > "$HOME/.local/share/applications/flint.desktop" <<DESKTOP
-[Desktop Entry]
-Name=Flint
-Comment=Local-first knowledge base with AI
-Exec=$FLINT_BIN/flint %U
-Icon=flint
-Type=Application
-Categories=Office;Utility;TextEditor;
-Keywords=notes;markdown;knowledge;ai;
-StartupNotify=true
-Terminal=false
-StartupWMClass=flint-desktop
-DESKTOP
-    chmod +x "$HOME/.local/share/applications/flint.desktop"
-    cp "$HOME/.local/share/applications/flint.desktop" "$HOME/.local/share/applications/flint-desktop.desktop"
-    chmod +x "$HOME/.local/share/applications/flint-desktop.desktop"
-    update-desktop-database "$HOME/.local/share/applications" >/dev/null 2>&1 || true
-    ok "Application menu entry created"
-  fi
-
-  # Update & Uninstall CLI wrappers
-  cat > "$FLINT_BIN/flint-update" <<LAUNCHER
-#!/usr/bin/env bash
-set -e
-FLINT_HOME="\${FLINT_HOME:-$FLINT_HOME}"
-if [ -f "\$FLINT_HOME/update.sh" ]; then
-  exec "\$FLINT_HOME/update.sh" "\$@"
-else
-  exec bash -c "curl -fsSL https://raw.githubusercontent.com/${REPO_OWNER}/${REPO_NAME}/${REPO_BRANCH}/update.sh | bash"
-fi
-LAUNCHER
-  chmod +x "$FLINT_BIN/flint-update"
-
-  cat > "$FLINT_BIN/flint-uninstall" <<LAUNCHER
-#!/usr/bin/env bash
-set -e
-FLINT_HOME="\${FLINT_HOME:-$FLINT_HOME}"
-if [ -f "\$FLINT_HOME/uninstall.sh" ]; then
-  exec "\$FLINT_HOME/uninstall.sh" "\$@"
-elif [ -f "\$(dirname "\$0")/../uninstall.sh" ]; then
-  exec "\$(dirname "\$0")/../uninstall.sh" "\$@"
-else
-  echo "Flint uninstaller not found at \$FLINT_HOME/uninstall.sh" >&2
-  exit 1
-fi
-LAUNCHER
-  chmod +x "$FLINT_BIN/flint-uninstall"
-
-  [ -n "$version_key" ] && printf "%s\n" "$version_key" > "$FLINT_HOME/.version"
-
-  register_cli_commands
-
-  ok "Pre-packaged binary installed (${latest_tag:-latest})! Run 'flint', 'flint update', or 'flint-update' anytime."
-  return 0
 }
 
 stop_running_instances() {
-  step 3 "Checking for running Flint instances"
+  step 1 "Checking for running Flint instances"
   if pkill -0 -f "Flint.AppImage" 2>/dev/null || pkill -0 -f "flint-desktop" 2>/dev/null || pkill -0 -x "flint" 2>/dev/null; then
-    say "      Closing running Flint instances to prevent file lock conflicts..."
+    say "      Closing running Flint instances..."
     pkill -f "Flint.AppImage" 2>/dev/null || true
     pkill -f "flint-desktop" 2>/dev/null || true
     pkill -x "flint" 2>/dev/null || true
@@ -351,143 +156,48 @@ stop_running_instances() {
   fi
 }
 
-resolve_source() {
-  step 4 "Preparing source files"
-
-  local_dir=""
-  if [ -n "$LOCAL_SOURCE_OVERRIDE" ] && [ -f "$LOCAL_SOURCE_OVERRIDE/package.json" ]; then
-    local_dir="$LOCAL_SOURCE_OVERRIDE"
-  elif [ -n "${FLINT_SOURCE_DIR:-}" ] && [ -f "$FLINT_SOURCE_DIR/package.json" ]; then
-    local_dir="$FLINT_SOURCE_DIR"
-  elif [ -f "./package.json" ] && [ -d "./src" ] && [ -d "./src-tauri" ] && grep -q '"name"[[:space:]]*:[[:space:]]*"flint"' ./package.json; then
-    local_dir="$(pwd)"
+has_host_webkit() {
+  if have pkg-config && pkg-config --exists webkit2gtk-4.1 2>/dev/null; then
+    return 0
   fi
-
-  rm -rf "$FLINT_SOURCE_CACHE"
-  mkdir -p "$FLINT_HOME"
-
-  if [ -n "$local_dir" ]; then
-    ok "Using local repository source at $local_dir"
-    mkdir -p "$FLINT_SOURCE_CACHE"
-    (
-      cd "$local_dir"
-      tar --exclude='./node_modules' --exclude='./dist_electron' --exclude='./src-tauri/target' --exclude='./.git' --exclude='./venv' --exclude='./__pycache__' -cf - .
-    ) | (
-      cd "$FLINT_SOURCE_CACHE"
-      tar -xf -
-    )
-    return
+  if have ldconfig && ldconfig -p 2>/dev/null | grep -q "libwebkit2gtk-4.1"; then
+    return 0
   fi
-
-  tmp_dir="$(mktemp -d)"
-  archive="$tmp_dir/flint.tar.gz"
-  say "      Downloading latest archive from GitHub ($REPO_OWNER/$REPO_NAME:$REPO_BRANCH)..."
-  if have curl; then
-    curl -fsSL "$REPO_ARCHIVE_URL" -o "$archive"
-  elif have wget; then
-    wget -qO "$archive" "$REPO_ARCHIVE_URL"
-  else
-    fail "curl or wget is required to download Flint from GitHub."
-  fi
-
-  mkdir -p "$FLINT_SOURCE_CACHE"
-  tar -xzf "$archive" --strip-components=1 -C "$FLINT_SOURCE_CACHE"
-  rm -rf "$tmp_dir"
-  ok "Downloaded & verified ${REPO_OWNER}/${REPO_NAME} (${REPO_BRANCH})"
+  return 1
 }
 
-prepare_install_dir() {
-  mkdir -p "$FLINT_APP" "$FLINT_BIN"
-  rm -rf "$FLINT_HOME/.build"
+has_fuse2() {
+  if have ldconfig && ldconfig -p 2>/dev/null | grep -q "libfuse.so.2"; then
+    return 0
+  fi
+  [ -e /usr/lib/libfuse.so.2 ] || [ -e /lib/x86_64-linux-gnu/libfuse.so.2 ]
 }
 
-build_frontend() {
-  step 5 "Building Flint application"
-  BUILD_DIR="$FLINT_HOME/.build"
-  rm -rf "$BUILD_DIR"
-  mkdir -p "$BUILD_DIR"
-  (
-    cd "$FLINT_SOURCE_CACHE"
-    tar --exclude='./node_modules' --exclude='./dist_electron' --exclude='./src-tauri/target' --exclude='./.git' --exclude='./venv' -cf - .
-  ) | (
-    cd "$BUILD_DIR"
-    tar -xf -
-  )
+# Smoke-test a candidate binary or AppImage so SIGILL (132), SIGSEGV (139),
+# or missing shared libraries (127) are caught before installation completes.
+smoke_test_binary() {
+  local bin_path="$1"
+  local extra_arg="${2:-}"
+  local rc=0
 
-  cd "$BUILD_DIR"
-  if [ -f "$FLINT_SOURCE_CACHE/dist/index.html" ] && [ "$BUILD_FROM_SOURCE" = false ]; then
-    mkdir -p "$BUILD_DIR/dist"
-    cp -R "$FLINT_SOURCE_CACHE/dist/." "$BUILD_DIR/dist/"
-    ok "Reusing prebuilt bundle from source (fast-path)"
-  else
-    say "      Installing dependencies with npm..."
-    if [ -f package-lock.json ]; then
-      npm ci --loglevel=error || npm install --loglevel=error
+  if have timeout; then
+    if [ -n "$extra_arg" ]; then
+      DISPLAY="" WAYLAND_DISPLAY="" timeout 2 "$bin_path" "$extra_arg" >/dev/null 2>&1 || rc=$?
     else
-      npm install --loglevel=error
+      DISPLAY="" WAYLAND_DISPLAY="" timeout 2 "$bin_path" >/dev/null 2>&1 || rc=$?
     fi
-    say "      Compiling Vite singlefile bundle..."
-    npm run build
+  else
+    return 0
   fi
 
-  [ -f "$BUILD_DIR/dist/index.html" ] || fail "Build failed: dist/index.html was not created."
-  ok "Frontend build complete"
-}
-
-install_desktop_app() {
-  step 6 "Building Tauri v2 desktop binary"
-
-  cd "$BUILD_DIR"
-  say "      Compiling Rust Tauri binary (this may take a few minutes on first build)..."
-  cargo build --release --manifest-path "$BUILD_DIR/src-tauri/Cargo.toml" --features tauri/custom-protocol
-
-  local built_bin="$BUILD_DIR/src-tauri/target/release/flint"
-  [ -x "$built_bin" ] || fail "Tauri build failed: $built_bin not found."
-
-  rm -rf "$FLINT_APP/node_modules" "$FLINT_APP/dist" "$FLINT_APP/main.cjs" "$FLINT_APP/package.json" 2>/dev/null || true
-  cp -f "$built_bin" "$FLINT_APP/flint"
-  chmod +x "$FLINT_APP/flint"
-
-  # Copy logo assets
-  [ -f "$BUILD_DIR/public/flint-logo.png" ] && cp "$BUILD_DIR/public/flint-logo.png" "$FLINT_APP/icon.png"
-  [ -f "$BUILD_DIR/public/flint-logo.png" ] && cp "$BUILD_DIR/public/flint-logo.png" "$FLINT_APP/flint-logo.png"
-  [ -f "$BUILD_DIR/public/flint-logo.ico" ] && cp "$BUILD_DIR/public/flint-logo.ico" "$FLINT_APP/icon.ico"
-  [ -f "$BUILD_DIR/public/flint-logo.ico" ] && cp "$BUILD_DIR/public/flint-logo.ico" "$FLINT_APP/flint-logo.ico"
-
-  # Standard XDG icon registration across all resolutions for desktop environments
-  if [ -f "$FLINT_APP/icon.png" ]; then
-    mkdir -p "$HOME/.local/share/pixmaps" 2>/dev/null || true
-    cp "$FLINT_APP/icon.png" "$HOME/.local/share/pixmaps/flint.png" 2>/dev/null || true
-    cp "$FLINT_APP/icon.png" "$HOME/.local/share/pixmaps/flint-desktop.png" 2>/dev/null || true
-
-    for s in 16 24 32 48 64 128 256 512; do
-      mkdir -p "$HOME/.local/share/icons/hicolor/${s}x${s}/apps" 2>/dev/null || true
-      cp "$FLINT_APP/icon.png" "$HOME/.local/share/icons/hicolor/${s}x${s}/apps/flint.png" 2>/dev/null || true
-      cp "$FLINT_APP/icon.png" "$HOME/.local/share/icons/hicolor/${s}x${s}/apps/flint-desktop.png" 2>/dev/null || true
-    done
-
-    if command -v gtk-update-icon-cache >/dev/null 2>&1; then
-      gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
-    fi
-  fi
-
-  # Deploy uninstaller & updater
-  if [ -f "$BUILD_DIR/uninstall.sh" ]; then
-    cp "$BUILD_DIR/uninstall.sh" "$FLINT_HOME/uninstall.sh"
-    chmod +x "$FLINT_HOME/uninstall.sh"
-  elif [ -f "$FLINT_SOURCE_CACHE/uninstall.sh" ]; then
-    cp "$FLINT_SOURCE_CACHE/uninstall.sh" "$FLINT_HOME/uninstall.sh"
-    chmod +x "$FLINT_HOME/uninstall.sh"
-  fi
-  if [ -f "$BUILD_DIR/update.sh" ]; then
-    cp "$BUILD_DIR/update.sh" "$FLINT_HOME/update.sh"
-    chmod +x "$FLINT_HOME/update.sh"
-  elif [ -f "$FLINT_SOURCE_CACHE/update.sh" ]; then
-    cp "$FLINT_SOURCE_CACHE/update.sh" "$FLINT_HOME/update.sh"
-    chmod +x "$FLINT_HOME/update.sh"
-  fi
-  printf "source-%s\n" "$REPO_BRANCH" > "$FLINT_HOME/.version"
-  ok "Tauri v2 desktop binary ready"
+  case "$rc" in
+    127|132|134|139)
+      return 1
+      ;;
+    *)
+      return 0
+      ;;
+  esac
 }
 
 register_cli_commands() {
@@ -504,7 +214,7 @@ register_cli_commands() {
 
   case ":$PATH:" in
     *":$FLINT_BIN:"*|*":$local_bin:"*)
-      ok "Commands available on PATH (flint, flint update, flint-update)"
+      ok "Commands available on PATH"
       ;;
     *)
       for rc_file in "$HOME/.profile" "$HOME/.bashrc" "$HOME/.zshrc"; do
@@ -523,15 +233,47 @@ register_cli_commands() {
   esac
 }
 
-create_launchers() {
-  step 8 "Creating launchers, desktop entries, and PATH"
+install_desktop_integration() {
+  local version_label="$1"
+  local icon_src="${2:-}"
+
+  mkdir -p "$FLINT_BIN" "$FLINT_APP"
+
+  if [ -n "$icon_src" ] && [ -f "$icon_src" ]; then
+    cp -f "$icon_src" "$FLINT_APP/icon.png"
+  elif [ ! -f "$FLINT_APP/icon.png" ]; then
+    curl -fsSL "https://raw.githubusercontent.com/${REPO_OWNER}/${REPO_NAME}/${REPO_BRANCH}/public/flint-logo.png" -o "$FLINT_APP/icon.png" 2>/dev/null || true
+  fi
+
+  if [ -f "$FLINT_APP/icon.png" ]; then
+    mkdir -p "$HOME/.local/share/pixmaps" 2>/dev/null || true
+    cp -f "$FLINT_APP/icon.png" "$HOME/.local/share/pixmaps/flint.png" 2>/dev/null || true
+    for s in 16 24 32 48 64 128 256 512; do
+      mkdir -p "$HOME/.local/share/icons/hicolor/${s}x${s}/apps" 2>/dev/null || true
+      cp -f "$FLINT_APP/icon.png" "$HOME/.local/share/icons/hicolor/${s}x${s}/apps/flint.png" 2>/dev/null || true
+    done
+    have gtk-update-icon-cache && gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
+  fi
+
+  # Deploy updater & uninstaller scripts
+  if [ -f "$FLINT_HOME/.build/uninstall.sh" ]; then
+    cp -f "$FLINT_HOME/.build/uninstall.sh" "$FLINT_HOME/uninstall.sh"
+  else
+    curl -fsSL "https://raw.githubusercontent.com/${REPO_OWNER}/${REPO_NAME}/${REPO_BRANCH}/uninstall.sh" -o "$FLINT_HOME/uninstall.sh" 2>/dev/null || true
+  fi
+  if [ -f "$FLINT_HOME/.build/update.sh" ]; then
+    cp -f "$FLINT_HOME/.build/update.sh" "$FLINT_HOME/update.sh"
+  else
+    curl -fsSL "https://raw.githubusercontent.com/${REPO_OWNER}/${REPO_NAME}/${REPO_BRANCH}/update.sh" -o "$FLINT_HOME/update.sh" 2>/dev/null || true
+  fi
+  chmod +x "$FLINT_HOME/uninstall.sh" "$FLINT_HOME/update.sh" 2>/dev/null || true
 
   cat > "$FLINT_BIN/flint" <<LAUNCHER
 #!/usr/bin/env bash
 set -e
 FLINT_HOME="\${FLINT_HOME:-$FLINT_HOME}"
 FLINT_BIN="\${FLINT_BIN:-$FLINT_BIN}"
-FLINT_APP="$FLINT_APP"
+FLINT_APP="\${FLINT_APP:-$FLINT_APP}"
 
 case "\${1:-}" in
   update)
@@ -552,15 +294,21 @@ case "\${1:-}" in
     ;;
 esac
 
-if [ ! -x "\$FLINT_APP/flint" ]; then
-  echo "Flint desktop binary is missing. Reinstall with: curl -fsSL https://raw.githubusercontent.com/${REPO_OWNER}/${REPO_NAME}/${REPO_BRANCH}/install.sh | bash" >&2
+if [ -x "\$FLINT_APP/flint" ]; then
+  exec "\$FLINT_APP/flint" "\$@"
+elif [ -x "\$FLINT_APP/Flint.AppImage" ]; then
+  if ldconfig -p 2>/dev/null | grep -q "libfuse.so.2" || [ -e /usr/lib/libfuse.so.2 ] || [ -e /lib/x86_64-linux-gnu/libfuse.so.2 ]; then
+    exec "\$FLINT_APP/Flint.AppImage" "\$@"
+  else
+    exec "\$FLINT_APP/Flint.AppImage" --appimage-extract-and-run "\$@"
+  fi
+else
+  echo "Flint binary is missing. Reinstall with: curl -fsSL https://raw.githubusercontent.com/${REPO_OWNER}/${REPO_NAME}/${REPO_BRANCH}/install.sh | bash" >&2
   exit 1
 fi
-exec "\$FLINT_APP/flint" "\$@"
 LAUNCHER
   chmod +x "$FLINT_BIN/flint"
 
-  # Updater & Uninstaller CLI wrappers
   cat > "$FLINT_BIN/flint-update" <<LAUNCHER
 #!/usr/bin/env bash
 set -e
@@ -573,15 +321,12 @@ fi
 LAUNCHER
   chmod +x "$FLINT_BIN/flint-update"
 
-  # Uninstaller CLI wrapper
   cat > "$FLINT_BIN/flint-uninstall" <<LAUNCHER
 #!/usr/bin/env bash
 set -e
 FLINT_HOME="\${FLINT_HOME:-$FLINT_HOME}"
 if [ -f "\$FLINT_HOME/uninstall.sh" ]; then
   exec "\$FLINT_HOME/uninstall.sh" "\$@"
-elif [ -f "\$(dirname "\$0")/../uninstall.sh" ]; then
-  exec "\$(dirname "\$0")/../uninstall.sh" "\$@"
 else
   echo "Flint uninstaller not found at \$FLINT_HOME/uninstall.sh" >&2
   exit 1
@@ -589,7 +334,7 @@ fi
 LAUNCHER
   chmod +x "$FLINT_BIN/flint-uninstall"
 
-  if [ -d "$HOME/.local/share/applications" ] || mkdir -p "$HOME/.local/share/applications" 2>/dev/null; then
+  if mkdir -p "$HOME/.local/share/applications" 2>/dev/null; then
     cat > "$HOME/.local/share/applications/flint.desktop" <<DESKTOP
 [Desktop Entry]
 Name=Flint
@@ -601,59 +346,168 @@ Categories=Office;Utility;TextEditor;
 Keywords=notes;markdown;knowledge;ai;
 StartupNotify=true
 Terminal=false
-StartupWMClass=flint-desktop
+StartupWMClass=flint
 DESKTOP
     chmod +x "$HOME/.local/share/applications/flint.desktop"
-    cp "$HOME/.local/share/applications/flint.desktop" "$HOME/.local/share/applications/flint-desktop.desktop"
-    chmod +x "$HOME/.local/share/applications/flint-desktop.desktop"
-    update-desktop-database "$HOME/.local/share/applications" >/dev/null 2>&1 || true
+    have update-desktop-database && update-desktop-database "$HOME/.local/share/applications" >/dev/null 2>&1 || true
     ok "Application menu entry created"
   fi
 
+  printf "%s\n" "$version_label" > "$FLINT_HOME/.version"
   register_cli_commands
 }
 
-cleanup() {
-  rm -rf "${BUILD_DIR:-}" 2>/dev/null || true
+try_binary_install() {
+  if [ "$BUILD_FROM_SOURCE" = true ] || [ -n "$LOCAL_SOURCE_OVERRIDE" ]; then
+    return 1
+  fi
+  if ! have curl; then
+    return 1
+  fi
+
+  local arch os
+  arch="$(uname -m)"
+  os="$(uname -s)"
+  if [ "$os" != "Linux" ] || [ "$arch" != "x86_64" ]; then
+    return 1
+  fi
+
+  local api_url="https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/releases/latest"
+  if [ "$INSTALL_CHANNEL" = "main" ]; then
+    step 2 "Checking rolling main prebuilt Flint binary"
+    api_url="https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/releases/tags/rolling-main"
+  else
+    step 2 "Checking official Flint release binary"
+  fi
+
+  local release_json
+  release_json="$(curl -fsSL -H "User-Agent: Flint-Installer" "$api_url" 2>/dev/null || true)"
+  [ -n "$release_json" ] || return 1
+
+  local latest_tag published_at version_key tar_url appimage_url
+  latest_tag="$(printf "%s" "$release_json" | grep -o '"tag_name": *"[^"]*"' | head -n 1 | cut -d '"' -f 4 || true)"
+  published_at="$(printf "%s" "$release_json" | grep -o '"published_at": *"[^"]*"' | head -n 1 | cut -d '"' -f 4 || true)"
+  tar_url="$(printf "%s" "$release_json" | grep -o '"browser_download_url": *"[^"]*flint-linux-x64\.tar\.gz"' | head -n 1 | cut -d '"' -f 4 || true)"
+  appimage_url="$(printf "%s" "$release_json" | grep -o '"browser_download_url": *"[^"]*\.AppImage"' | head -n 1 | cut -d '"' -f 4 || true)"
+
+  version_key="$latest_tag"
+  if [ "$latest_tag" = "rolling-main" ] && [ -n "$published_at" ]; then
+    version_key="rolling-main-${published_at}"
+  fi
+
+  local current_version=""
+  [ -f "$FLINT_HOME/.version" ] && current_version="$(cat "$FLINT_HOME/.version" 2>/dev/null || true)"
+  if [ -n "$version_key" ] && [ "$current_version" = "$version_key" ] && { [ -x "$FLINT_APP/flint" ] || [ -x "$FLINT_APP/Flint.AppImage" ]; } && [ "$FORCE_INSTALL" = false ]; then
+    ok "Flint is already up to date ($version_key)"
+    return 0
+  fi
+
+  mkdir -p "$FLINT_BIN" "$FLINT_APP"
+
+  # 1) Prefer portable native binary when host has webkit2gtk-4.1 (avoids AppImage libgobject ABI issues)
+  if [ -n "$tar_url" ] && has_host_webkit; then
+    say "      Downloading portable Linux binary ($version_key)..."
+    local tmp_tar="$FLINT_APP/flint-linux-x64.tar.gz.tmp"
+    if curl -fsSL "$tar_url" -o "$tmp_tar" 2>/dev/null; then
+      tar -xzf "$tmp_tar" -C "$FLINT_APP"
+      rm -f "$tmp_tar"
+      chmod +x "$FLINT_APP/flint"
+      if smoke_test_binary "$FLINT_APP/flint"; then
+        rm -f "$FLINT_APP/Flint.AppImage"
+        install_desktop_integration "$version_key"
+        ok "Installed native binary ($version_key)"
+        return 0
+      fi
+      warn "Portable binary failed host smoke check, trying AppImage..."
+      rm -f "$FLINT_APP/flint"
+    fi
+    rm -f "$tmp_tar"
+  fi
+
+  # 2) Try AppImage
+  if [ -n "$appimage_url" ]; then
+    say "      Downloading Linux AppImage ($version_key)..."
+    local tmp_img="$FLINT_APP/Flint.AppImage.tmp"
+    if curl -fsSL "$appimage_url" -o "$tmp_img" 2>/dev/null; then
+      chmod +x "$tmp_img"
+      local extra_arg=""
+      has_fuse2 || extra_arg="--appimage-extract-and-run"
+      if smoke_test_binary "$tmp_img" "$extra_arg"; then
+        rm -f "$FLINT_APP/flint"
+        mv -f "$tmp_img" "$FLINT_APP/Flint.AppImage"
+        install_desktop_integration "$version_key"
+        ok "Installed AppImage ($version_key)"
+        return 0
+      fi
+      warn "AppImage failed host compatibility check (e.g. SIGILL/missing libs); falling back to source build..."
+    fi
+    rm -f "$tmp_img"
+  fi
+
+  return 1
 }
 
-choose_install_channel() {
-  if [ -n "$LOCAL_SOURCE_OVERRIDE" ]; then
-    INSTALL_CHANNEL="main"
-    return
+build_from_source() {
+  step 2 "Checking Node.js & Rust toolchain"
+  have node || fail "Node.js 18+ is required to build from source."
+  have npm || fail "npm is required to build from source."
+  local node_major
+  node_major="$(node -p "process.versions.node.split('.')[0]")"
+  [ "$node_major" -ge 18 ] || fail "Node.js 18+ is required (found $(node -v))."
+  have cargo && have rustc || fail "Rust (cargo/rustc) is required to build from source. Install from https://rustup.rs"
+  ok "Node.js $(node -v), $(rustc --version)"
+
+  step 3 "Preparing source files"
+  local local_dir=""
+  if [ -n "$LOCAL_SOURCE_OVERRIDE" ] && [ -f "$LOCAL_SOURCE_OVERRIDE/package.json" ]; then
+    local_dir="$LOCAL_SOURCE_OVERRIDE"
+  elif [ -n "${FLINT_SOURCE_DIR:-}" ] && [ -f "$FLINT_SOURCE_DIR/package.json" ]; then
+    local_dir="$FLINT_SOURCE_DIR"
+  elif [ -f "./package.json" ] && [ -d "./src" ] && [ -d "./src-tauri" ] && grep -q '"name"[[:space:]]*:[[:space:]]*"flint"' ./package.json; then
+    local_dir="$(pwd)"
   fi
 
-  if [ -z "$INSTALL_CHANNEL" ]; then
-    if [ "$BUILD_FROM_SOURCE" = true ]; then
-      INSTALL_CHANNEL="main"
-      return
-    fi
+  rm -rf "$FLINT_SOURCE_CACHE" "$FLINT_HOME/.build"
+  mkdir -p "$FLINT_SOURCE_CACHE" "$FLINT_HOME/.build" "$FLINT_APP" "$FLINT_BIN"
 
-    if [ "$YES_MODE" = true ] || [ "$NON_INTERACTIVE" = true ]; then
-      INSTALL_CHANNEL="release"
-      say "      ${DIM}Install source [auto: 1) Latest Release]${NC}"
-      return
-    fi
-
-    if [ -r /dev/tty ]; then
-      say "  Select installation source:"
-      say "    ${CYAN}1)${NC} Latest Release ${DIM}(Recommended — prebuilt binary, fast)${NC}"
-      say "    ${CYAN}2)${NC} main branch    ${DIM}(Rolling main prebuilt binary, fallback to source)${NC}"
-      local choice=""
-      read -r -p "  Choice [1/2, default 1]: " choice </dev/tty || choice="1"
-      case "${choice:-1}" in
-        2|main|Main|MAIN)
-          INSTALL_CHANNEL="main"
-          ;;
-        *)
-          INSTALL_CHANNEL="release"
-          ;;
-      esac
-      say ""
-    else
-      INSTALL_CHANNEL="release"
-    fi
+  if [ -n "$local_dir" ]; then
+    ok "Using local repository source at $local_dir"
+    (cd "$local_dir" && tar --exclude='./node_modules' --exclude='./dist_electron' --exclude='./src-tauri/target' --exclude='./.git' --exclude='./venv' --exclude='./__pycache__' -cf - .) | (cd "$FLINT_SOURCE_CACHE" && tar -xf -)
+  else
+    say "      Downloading source archive (${REPO_OWNER}/${REPO_NAME}:${REPO_BRANCH})..."
+    local tmp_dir archive
+    tmp_dir="$(mktemp -d)"
+    archive="$tmp_dir/flint.tar.gz"
+    curl -fsSL "$REPO_ARCHIVE_URL" -o "$archive"
+    tar -xzf "$archive" --strip-components=1 -C "$FLINT_SOURCE_CACHE"
+    rm -rf "$tmp_dir"
+    ok "Downloaded source archive"
   fi
+
+  (cd "$FLINT_SOURCE_CACHE" && tar --exclude='./node_modules' --exclude='./dist_electron' --exclude='./src-tauri/target' --exclude='./.git' -cf - .) | (cd "$FLINT_HOME/.build" && tar -xf -)
+
+  step 4 "Building frontend & Tauri v2 binary"
+  cd "$FLINT_HOME/.build"
+  if [ -f package-lock.json ]; then
+    npm ci --loglevel=error || npm install --loglevel=error
+  else
+    npm install --loglevel=error
+  fi
+  npm run build
+  [ -f "$FLINT_HOME/.build/dist/index.html" ] || fail "Frontend build failed: dist/index.html missing."
+
+  say "      Compiling Rust Tauri binary (this may take a few minutes on first build)..."
+  cargo build --release --manifest-path "$FLINT_HOME/.build/src-tauri/Cargo.toml" --features tauri/custom-protocol
+  local built_bin="$FLINT_HOME/.build/src-tauri/target/release/flint"
+  [ -x "$built_bin" ] || fail "Tauri build failed: $built_bin not found."
+
+  rm -f "$FLINT_APP/Flint.AppImage"
+  cp -f "$built_bin" "$FLINT_APP/flint"
+  chmod +x "$FLINT_APP/flint"
+
+  install_desktop_integration "source-${REPO_BRANCH}" "$FLINT_HOME/.build/public/flint-logo.png"
+  rm -rf "$FLINT_HOME/.build"
+  ok "Built and installed Flint from source"
 }
 
 main() {
@@ -661,18 +515,9 @@ main() {
   choose_install_channel
   stop_running_instances
 
-  if try_binary_install; then
-    return 0
+  if ! try_binary_install; then
+    build_from_source
   fi
-
-  check_node
-  check_rust
-  resolve_source
-  prepare_install_dir
-  build_frontend
-  install_desktop_app
-  create_launchers
-  cleanup
 
   say ""
   say "============================================================"
@@ -684,9 +529,9 @@ main() {
   say "    - From terminal:     flint"
   say "    - Direct executable: $FLINT_BIN/flint"
   say ""
-  say "  To uninstall anytime:"
-  say "    - Terminal command:  flint-uninstall"
-  say "    - Direct script:     $FLINT_HOME/uninstall.sh"
+  say "  To update or uninstall:"
+  say "    - flint update"
+  say "    - flint uninstall"
   say ""
 }
 
