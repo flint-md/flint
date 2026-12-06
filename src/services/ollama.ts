@@ -1,5 +1,5 @@
 import type { Note, AIAction, AISettings } from '../types';
-import { invoke } from '@tauri-apps/api/core';
+import { Channel, invoke } from '@tauri-apps/api/core';
 import { isTauri } from './platform';
 
 const AGENT_URL = 'http://127.0.0.1:5100';
@@ -218,24 +218,34 @@ export async function askFlintAI(
   // ── Level 0: Native Rust AI inside Tauri ───────────────
   if (isTauri()) {
     try {
+      let streamedAny = false;
+      const onEvent = new Channel<{ event: string; data?: { content?: string } }>();
+      onEvent.onmessage = (msg) => {
+        if (msg.event === 'chunk' && msg.data?.content) {
+          streamedAny = true;
+          fullContent += msg.data.content;
+          onChunk(msg.data.content);
+        }
+      };
+
       const res = await invoke<{
         content: string;
         usedOllama: boolean;
         actions?: AIAction[];
         error?: string;
-      }>('ai_chat', { request: body });
+      }>('ai_chat', { request: body, onEvent });
 
-      if (res.error && !res.content) {
+      if (res.error && !res.content && !streamedAny) {
         onError(res.error);
         return;
       }
 
-      const text = res.content || '';
-      if (text) {
+      const text = res.content || fullContent;
+      if (!streamedAny && text) {
         fullContent = text;
         onChunk(text);
       }
-      onDone(fullContent, undefined, res.usedOllama, res.actions);
+      onDone(text, undefined, res.usedOllama, res.actions);
       return;
     } catch (tauriErr) {
       const msg = tauriErr instanceof Error ? tauriErr.message : String(tauriErr);
