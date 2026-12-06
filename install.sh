@@ -104,7 +104,7 @@ have() { command -v "$1" >/dev/null 2>&1; }
 
 print_header() {
   say ""
-  say "${CYAN}  Flint Desktop Installer v2.1.1${NC}"
+  say "${CYAN}  Flint Desktop Installer v2.1.2${NC}"
   say "${DIM}  Local-first knowledge base with AI (Rust / Tauri v2)${NC}"
   say ""
 }

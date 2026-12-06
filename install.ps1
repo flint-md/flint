@@ -32,7 +32,7 @@ function Show-Banner {
   Write-Host "             F L I N T                 " -ForegroundColor Cyan
   Write-Host "       Local Knowledge Base & AI       " -ForegroundColor DarkGray
   Write-Host "  =====================================" -ForegroundColor Cyan
-  Write-Host "  Desktop Installer v2.1.1" -ForegroundColor Gray
+  Write-Host "  Desktop Installer v2.1.2" -ForegroundColor Gray
   Write-Host ""
 }
 
