@@ -65,9 +65,9 @@ Requirements:
 ### AI Agent
 
 - [x] Built-in native Rust AI client (no Python runtime required)
-- [x] Uses your notes and graph connections as context
-- [x] Works with Ollama, OpenAI, Gemini, and OpenAI-compatible endpoints
-- [x] Note-editing actions for supported requests
+- [ ] Uses your notes and graph connections as context
+- [ ] Works with Ollama, OpenAI, Gemini, and OpenAI-compatible endpoints
+- [ ] Note-editing actions for supported requests
 
 ### Local First
 
