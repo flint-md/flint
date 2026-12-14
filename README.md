@@ -5,7 +5,7 @@
 
   <p>
     <strong>The local-first AI Knowledge OS.</strong><br />
-    Markdown notes, an infinite visual canvas, an interactive knowledge graph, and a native Rust AI agent—unified in one fast desktop app.
+    Markdown notes, an infinite visual canvas, an interactive knowledge graph, and a native Rust AI agent-unified in one fast desktop app.
   </p>
 
   <p>
@@ -28,6 +28,8 @@
 
 ---
 
+<img width="1353" height="732" alt="flint-canvas" src="https://github.com/user-attachments/assets/5ba496da-a985-4f72-ad47-44189c794ae1" />
+
 https://github.com/user-attachments/assets/8f570dfe-9b1c-4076-8c05-b6f0e0d29be1
 
 ---
@@ -36,10 +38,10 @@ https://github.com/user-attachments/assets/8f570dfe-9b1c-4076-8c05-b6f0e0d29be1
 
 Most knowledge tools force a tradeoff between **privacy**, **speed**, and **AI intelligence**. Flint is engineered from the ground up to deliver all three in a single native desktop system:
 
-- **100% Local-First Ownership** — Your notes, links, and vaults live as plain files on your device. No cloud lock-in, no account required.
-- **Native Rust AI Engine** — Built on **Tauri v2 + Rust** (`src-tauri/src/ai.rs`), Flint runs AI context ranking, provider routing, and note actions natively with zero Python or Electron runtime overhead.
-- **Multi-Model Freedom** — Connect local models via **Ollama** or frontier cloud models via **OpenAI**, **Google Gemini**, and **OpenAI-compatible** endpoints (with native Anthropic Claude & expanded agentic tool-use on the active roadmap).
-- **One Connected Workspace** — Switch seamlessly between structured Markdown writing, freeform spatial thinking on an infinite canvas, and force-directed graph exploration.
+- **100% Local-First Ownership** - Your notes, links, and vaults live as plain files on your device. No cloud lock-in, no account required.
+- **Native Rust AI Engine** - Built on **Tauri v2 + Rust** (`src-tauri/src/ai.rs`), Flint runs AI context ranking, provider routing, and note actions natively with zero Python or Electron runtime overhead.
+- **Multi-Model Freedom** - Connect local models via **Ollama** or frontier cloud models via **OpenAI**, **Google Gemini**, and **OpenAI-compatible** endpoints (with native Anthropic Claude & expanded agentic tool-use on the active roadmap).
+- **One Connected Workspace** - Switch seamlessly between structured Markdown writing, freeform spatial thinking on an infinite canvas, and force-directed graph exploration.
 
 ---
 
