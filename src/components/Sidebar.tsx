@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import { useStore } from '../store';
-import { FileText, Folder, FolderOpen, ChevronRight, ChevronDown, Plus, FolderPlus, Search, Pin, Trash2, CalendarDays, Pencil } from 'lucide-react';
+import { FileText, Folder, FolderOpen, ChevronRight, ChevronDown, Plus, FolderPlus, Search, Pin, Trash2, CalendarDays, Pencil, ChevronsUpDown } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 export function Sidebar() {
@@ -21,14 +21,11 @@ export function Sidebar() {
   const rootNotes = filtered.filter(n => !n.folderId && !n.pinned);
   const folders = state.folders;
 
-  const allTags = Array.from(new Set(state.notes.flatMap(n => {
-    const matches = n.content.matchAll(/#(\w+)/g);
-    return Array.from(matches, m => m[1]);
-  })));
+  const activeVault = state.vaults.find(v => v.id === state.activeVaultId);
 
   return (
     <div className="animate-slide-right flex flex-col shrink-0"
-      style={{ width: 268, background: 'var(--bg-surface)', borderRight: '1px solid var(--border)', boxShadow: 'inset -1px 0 0 rgba(255,255,255,0.03)' }}>
+      style={{ width: 256, background: 'var(--bg-surface)', borderRight: '1px solid var(--border)' }}>
 
       {/* Search */}
       <div style={{ padding: '8px 10px', borderBottom: '1px solid var(--border)', background: 'var(--bg-surface)' }}>
@@ -79,12 +76,12 @@ export function Sidebar() {
 
       {/* New folder input */}
       {showNewFolder && (
-        <div style={{ padding: '6px 10px', borderBottom: '1px solid #1a1a1a' }}>
+        <div style={{ padding: '6px 10px', borderBottom: '1px solid var(--border)' }}>
           <input type="text" placeholder={t('sidebar.folderNamePlaceholder')} value={newFolderName}
             onChange={e => setNewFolderName(e.target.value)}
             onKeyDown={e => { if (e.key === 'Enter' && newFolderName.trim()) { createFolder(newFolderName.trim()); setNewFolderName(''); setShowNewFolder(false); } if (e.key === 'Escape') setShowNewFolder(false); }}
             autoFocus
-            style={{ width: '100%', padding: '4px 8px', background: '#080808', border: '1px solid #222', borderRadius: 4, color: '#bbb', fontSize: 12, outline: 'none' }} />
+            style={{ width: '100%', padding: '4px 8px', background: 'var(--bg-deep)', border: '1px solid var(--border)', borderRadius: 5, color: 'var(--text)', fontSize: 12, outline: 'none' }} />
         </div>
       )}
 
@@ -93,7 +90,7 @@ export function Sidebar() {
         {/* Pinned */}
         {pinnedNotes.length > 0 && (
           <>
-            <div style={{ padding: '4px 12px', fontSize: 10, fontWeight: 600, color: '#333', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+            <div style={{ padding: '4px 12px', fontSize: 10, fontWeight: 600, color: 'var(--text-dim)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
               {t('sidebar.pinned')}
             </div>
             {pinnedNotes.map(note => (
@@ -116,7 +113,7 @@ export function Sidebar() {
               <div 
                 className="flex items-center gap-1 cursor-pointer"
                 aria-label={folder.name}
-                style={{ padding: '4px 12px', color: '#666', fontSize: 12 }}
+                style={{ padding: '4px 12px', color: 'var(--text-muted)', fontSize: 12 }}
                 onClick={() => !isRenaming && dispatch({ type: 'TOGGLE_FOLDER', payload: folder.id })}
                 onContextMenu={e => { e.preventDefault(); setCtx({ type: 'folder', id: folder.id, x: e.clientX, y: e.clientY }); }}>
                 {folder.collapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
@@ -131,7 +128,7 @@ export function Sidebar() {
                 ) : (
                   <>
                     <span style={{ marginLeft: 4 }}>{folder.name}</span>
-                    <span style={{ marginLeft: 'auto', fontSize: 10, color: '#333' }}>{notes.length}</span>
+                    <span style={{ marginLeft: 'auto', fontSize: 10, color: 'var(--text-dim)' }}>{notes.length}</span>
                   </>
                 )}
               </div>
@@ -156,29 +153,38 @@ export function Sidebar() {
             onClick={() => dispatch({ type: 'OPEN_TAB', payload: note.id })}
             onContext={(e) => { e.preventDefault(); setCtx({ type: 'note', id: note.id, x: e.clientX, y: e.clientY }); }} />
         ))}
-
-        {/* Tags */}
-        {allTags.length > 0 && (
-          <>
-            <div style={{ padding: '8px 12px 4px', fontSize: 10, fontWeight: 600, color: '#333', textTransform: 'uppercase', letterSpacing: '0.06em', borderTop: '1px solid #1a1a1a', marginTop: 4, paddingTop: 8 }}>
-              {t('sidebar.tags')}
-            </div>
-            <div style={{ padding: '0 12px 8px', display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-              {allTags.slice(0, 12).map(tag => (
-                <span key={tag} style={{ padding: '2px 6px', background: '#111', border: '1px solid #1a1a1a', borderRadius: 3, fontSize: 10, color: '#555' }}>
-                  #{tag}
-                </span>
-              ))}
-            </div>
-          </>
-        )}
       </div>
+
+      {/* Bottom vault switcher pill */}
+      {activeVault && (
+        <button
+          onClick={() => dispatch({ type: 'CLOSE_VAULT' })}
+          title={activeVault.name}
+          className="flex items-center justify-between w-full cursor-pointer"
+          style={{
+            padding: '7px 12px',
+            background: 'var(--bg-surface)',
+            border: 'none',
+            borderTop: '1px solid var(--border)',
+            color: 'var(--text-secondary)',
+            fontSize: 12,
+            textAlign: 'left',
+          }}
+          onMouseEnter={e => { e.currentTarget.style.background = 'var(--bg-hover)'; e.currentTarget.style.color = 'var(--text)'; }}
+          onMouseLeave={e => { e.currentTarget.style.background = 'var(--bg-surface)'; e.currentTarget.style.color = 'var(--text-secondary)'; }}
+        >
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 500 }}>
+            {activeVault.name}
+          </span>
+          <ChevronsUpDown size={13} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
+        </button>
+      )}
 
       {/* Context menu */}
       {ctx && (
         <div 
           aria-label={ctx.type === 'note' ? t('sidebar.noteOptions') : t('sidebar.folderOptions')}
-          style={{ position: 'fixed', left: ctx.x, top: ctx.y, zIndex: 300, background: '#111', border: '1px solid #222', borderRadius: 6, padding: '4px 0', minWidth: 140, boxShadow: '0 4px 16px rgba(0,0,0,0.5)' }}
+          style={{ position: 'fixed', left: ctx.x, top: ctx.y, zIndex: 300, background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 6, padding: '4px 0', minWidth: 140, boxShadow: '0 4px 16px rgba(0,0,0,0.45)' }}
           className="animate-scale-in">
           {ctx.type === 'note' && (
             <>
@@ -214,17 +220,17 @@ function NoteItem({ note, active, indented, renaming, onClick, onContext, onRena
       aria-selected={active}
       tabIndex={active ? 0 : -1}
       draggable={!renaming}
-      style={{ padding: '5px 12px', paddingLeft: indented ? 28 : 12, background: active ? '#232934' : 'transparent', borderLeft: active ? '2px solid #93a4c0' : '2px solid transparent', transition: 'all 0.08s' }}
+      style={{ padding: '4px 12px', paddingLeft: indented ? 28 : 12, margin: '1px 6px', borderRadius: 5, background: active ? 'var(--bg-elevated)' : 'transparent', transition: 'background 0.08s' }}
       onClick={() => !renaming && onClick()}
       onDragStart={handleDragStart}
       onContextMenu={onContext}
-      onMouseEnter={e => { if (!active && !renaming) e.currentTarget.style.background = '#1d222b'; }}
+      onMouseEnter={e => { if (!active && !renaming) e.currentTarget.style.background = 'var(--bg-hover)'; }}
       onMouseLeave={e => { if (!active && !renaming) e.currentTarget.style.background = 'transparent'; }}>
-      <FileText size={13} style={{ color: active ? '#c7d1de' : '#7b8698', flexShrink: 0 }} aria-hidden="true" />
+      <FileText size={13} style={{ color: active ? 'var(--accent-hover)' : 'var(--text-muted)', flexShrink: 0 }} aria-hidden="true" />
       {renaming ? (
         <RenameInput initialValue={note.title} onSave={onRename!} onCancel={onCancelRename!} />
       ) : (
-        <span style={{ fontSize: 12, color: active ? '#eef2f8' : '#b0b9c8', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' as const }}>{note.title}</span>
+        <span style={{ fontSize: 12, color: active ? 'var(--text)' : 'var(--text-secondary)', fontWeight: active ? 500 : 400, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' as const }}>{note.title}</span>
       )}
     </div>
   );
@@ -256,8 +262,8 @@ function RenameInput({ initialValue, onSave, onCancel }: { initialValue: string;
       onBlur={() => onSave(val.trim() || initialValue)}
       onClick={e => e.stopPropagation()}
       style={{
-        flex: 1, padding: '2px 4px', background: '#0a0a0a', border: '1px solid #333', 
-        borderRadius: 4, color: '#fff', fontSize: 12, outline: 'none', marginLeft: 2
+        flex: 1, padding: '2px 4px', background: 'var(--bg-deep)', border: '1px solid var(--border-focus)', 
+        borderRadius: 4, color: 'var(--text)', fontSize: 12, outline: 'none', marginLeft: 2
       }}
     />
   );
@@ -267,10 +273,10 @@ function CtxItem({ icon, label, onClick }: { icon: React.ReactNode; label: strin
   return (
     <button 
       className="flex items-center gap-2 cursor-pointer"
-      style={{ padding: '5px 12px', fontSize: 12, color: '#999', transition: 'background 0.08s', background: 'transparent', border: 'none', width: '100%', textAlign: 'left' }}
+      style={{ padding: '5px 12px', fontSize: 12, color: 'var(--text-secondary)', transition: 'background 0.08s', background: 'transparent', border: 'none', width: '100%', textAlign: 'left' }}
       onClick={onClick}
-      onMouseEnter={e => { e.currentTarget.style.background = '#1a1a1a'; }}
-      onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; }}>
+      onMouseEnter={e => { e.currentTarget.style.background = 'var(--bg-hover)'; e.currentTarget.style.color = 'var(--text)'; }}
+      onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = 'var(--text-secondary)'; }}>
       {icon} {label}
     </button>
   );
