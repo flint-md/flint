@@ -204,9 +204,29 @@ function AppContent() {
               {/* Tab bar at top of workspace */}
               <TabBar />
 
-              {/* Note title bar */}
-              <div className="flex items-center px-4 shrink-0" style={{ height: 36, borderBottom: '1px solid var(--border)', background: 'var(--bg-base)' }}>
-                <span style={{ fontSize: 13, fontWeight: 500, color: 'var(--text)', flex: 1 }}>{activeNote.title}</span>
+              {/* Formatting + View mode toolbar */}
+              <div className="flex items-center justify-between px-4 shrink-0" style={{ height: 34, borderBottom: '1px solid var(--border)', background: 'var(--bg-base)' }}>
+                <div className="flex items-center gap-0.5">
+                  {[
+                    { icon: <Bold size={13} />, title: 'Bold', fmt: 'bold' },
+                    { icon: <Italic size={13} />, title: 'Italic', fmt: 'italic' },
+                    { icon: <Heading2 size={13} />, title: 'Heading', fmt: 'heading' },
+                    { icon: <Quote size={13} />, title: 'Quote', fmt: 'quote' },
+                    { icon: <Code size={13} />, title: 'Code', fmt: 'code' },
+                    { icon: <Link2 size={13} />, title: 'Link', fmt: 'link' },
+                    { icon: <List size={13} />, title: 'List', fmt: 'list' },
+                    { icon: <Brackets size={13} />, title: 'Wiki Link', fmt: 'wikilink' },
+                    { icon: <Hash size={13} />, title: 'Tag', fmt: 'tag' },
+                  ].map((btn) => (
+                    <button key={btn.fmt} title={btn.title}
+                      onClick={() => format(btn.fmt)}
+                      style={{ padding: '4px 6px', background: 'none', border: 'none', color: 'var(--text-dim)', cursor: 'pointer', borderRadius: 5, display: 'flex', alignItems: 'center', transition: 'all 0.1s' }}
+                      onMouseEnter={e => { e.currentTarget.style.background = 'var(--bg-elevated)'; e.currentTarget.style.color = 'var(--text)'; }}
+                      onMouseLeave={e => { e.currentTarget.style.background = 'none'; e.currentTarget.style.color = 'var(--text-dim)'; }}>
+                      {btn.icon}
+                    </button>
+                  ))}
+                </div>
                 <div className="flex items-center gap-1">
                   {state.appSettings.editorStyle !== 'tiptap' && ([
                     { mode: 'edit' as const, icon: <PenLine size={13} />, label: t('app.commands.edit') },
@@ -226,29 +246,6 @@ function AppContent() {
                     </button>
                   ))}
                 </div>
-              </div>
-
-              {/* Formatting toolbar */}
-              <div className="flex items-center gap-0.5 px-4 shrink-0" style={{ height: 32, borderBottom: '1px solid var(--border)', background: 'var(--bg-base)' }}>
-                {[
-                  { icon: <Bold size={13} />, title: 'Bold', fmt: 'bold' },
-                  { icon: <Italic size={13} />, title: 'Italic', fmt: 'italic' },
-                  { icon: <Heading2 size={13} />, title: 'Heading', fmt: 'heading' },
-                  { icon: <Quote size={13} />, title: 'Quote', fmt: 'quote' },
-                  { icon: <Code size={13} />, title: 'Code', fmt: 'code' },
-                  { icon: <Link2 size={13} />, title: 'Link', fmt: 'link' },
-                  { icon: <List size={13} />, title: 'List', fmt: 'list' },
-                  { icon: <Brackets size={13} />, title: 'Wiki Link', fmt: 'wikilink' },
-                  { icon: <Hash size={13} />, title: 'Tag', fmt: 'tag' },
-                ].map((btn) => (
-                  <button key={btn.fmt} title={btn.title}
-                    onClick={() => format(btn.fmt)}
-                    style={{ padding: '4px 6px', background: 'none', border: 'none', color: 'var(--text-dim)', cursor: 'pointer', borderRadius: 5, display: 'flex', alignItems: 'center', transition: 'all 0.1s' }}
-                    onMouseEnter={e => { e.currentTarget.style.background = 'var(--bg-elevated)'; e.currentTarget.style.color = 'var(--text)'; }}
-                    onMouseLeave={e => { e.currentTarget.style.background = 'none'; e.currentTarget.style.color = 'var(--text-dim)'; }}>
-                    {btn.icon}
-                  </button>
-                ))}
               </div>
 
               {/* Content */}
