@@ -1,46 +1,46 @@
 @import "tailwindcss";
 
 :root {
-  --bg-deep: #121418;
-  --bg-base: #16181d;
-  --bg-surface: #1b1f26;
-  --bg-elevated: #21262f;
-  --bg-hover: #272d38;
-  --bg-active: #2f3642;
-  --border: #303744;
-  --border-light: #3a4250;
-  --border-focus: #4c5668;
-  --text: #d7dce5;
-  --text-secondary: #a3acba;
-  --text-muted: #7d8696;
-  --text-dim: #626b79;
-  --accent: #8fa1bf;
-  --accent-hover: #b5c0d5;
-  --accent-dim: #64728b;
-  --editor-rule: rgba(185, 196, 215, 0.075);
-  --editor-guide: rgba(164, 176, 198, 0.18);
-  --shadow-lg: 0 18px 48px rgba(0, 0, 0, 0.35);
+  --bg-deep: #181818;
+  --bg-base: #1e1e1e;
+  --bg-surface: #262626;
+  --bg-elevated: #2e2e2e;
+  --bg-hover: #333333;
+  --bg-active: #3a3a3a;
+  --border: #333333;
+  --border-light: #404040;
+  --border-focus: #555555;
+  --text: #dadada;
+  --text-secondary: #a8a8a8;
+  --text-muted: #808080;
+  --text-dim: #5e5e5e;
+  --accent: #3b82f6;
+  --accent-hover: #60a5fa;
+  --accent-dim: #2563eb;
+  --editor-rule: rgba(255, 255, 255, 0.06);
+  --editor-guide: rgba(59, 130, 246, 0.22);
+  --shadow-lg: 0 18px 48px rgba(0, 0, 0, 0.42);
 }
 
 body[data-theme='dark'] {
-  --bg-deep: #121418;
-  --bg-base: #16181d;
-  --bg-surface: #1b1f26;
-  --bg-elevated: #21262f;
-  --bg-hover: #272d38;
-  --bg-active: #2f3642;
-  --border: #303744;
-  --border-light: #3a4250;
-  --border-focus: #4c5668;
-  --text: #d7dce5;
-  --text-secondary: #a3acba;
-  --text-muted: #7d8696;
-  --text-dim: #626b79;
-  --accent: #8fa1bf;
-  --accent-hover: #b5c0d5;
-  --accent-dim: #64728b;
-  --editor-rule: rgba(185, 196, 215, 0.075);
-  --editor-guide: rgba(164, 176, 198, 0.18);
+  --bg-deep: #181818;
+  --bg-base: #1e1e1e;
+  --bg-surface: #262626;
+  --bg-elevated: #2e2e2e;
+  --bg-hover: #333333;
+  --bg-active: #3a3a3a;
+  --border: #333333;
+  --border-light: #404040;
+  --border-focus: #555555;
+  --text: #dadada;
+  --text-secondary: #a8a8a8;
+  --text-muted: #808080;
+  --text-dim: #5e5e5e;
+  --accent: #3b82f6;
+  --accent-hover: #60a5fa;
+  --accent-dim: #2563eb;
+  --editor-rule: rgba(255, 255, 255, 0.06);
+  --editor-guide: rgba(59, 130, 246, 0.22);
 }
 
 body[data-theme='light'] {

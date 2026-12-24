@@ -13,7 +13,7 @@ export function StatusBar() {
 
   return (
     <div className="flex items-center justify-between shrink-0"
-      style={{ height: 26, padding: '0 12px', background: 'var(--bg-surface)', borderTop: '1px solid var(--border)', fontSize: 11, color: 'var(--text-secondary)' }}>
+      style={{ height: 24, padding: '0 12px', background: 'var(--bg-surface)', borderTop: '1px solid var(--border)', fontSize: 11, color: 'var(--text-muted)' }}>
       <div className="flex items-center gap-4">
         <span>{t('statusBar.words', { count: words })}</span>
         <span>{t('statusBar.chars', { count: chars })}</span>
