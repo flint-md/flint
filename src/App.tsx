@@ -141,11 +141,11 @@ function AppContent() {
       <div className="flex-1 flex min-h-0">
 
         {/* Ribbon */}
-        <div className="flex flex-col items-center py-2 gap-0.5 shrink-0"
-          style={{ width: 50, background: 'var(--bg-surface)', borderRight: '1px solid var(--border)', boxShadow: 'inset -1px 0 0 rgba(255,255,255,0.03)' }}>
+        <div className="flex flex-col items-center py-2 gap-1 shrink-0"
+          style={{ width: 42, background: 'var(--bg-surface)', borderRight: '1px solid var(--border)' }}>
 
-          <button style={{ width: 36, height: 36, borderRadius: 8, background: 'var(--bg-elevated)', display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: 8, border: '1px solid var(--border-light)', cursor: 'pointer' }}>
-            <FlintLogo size={18} />
+          <button style={{ width: 30, height: 30, borderRadius: 7, background: 'var(--bg-elevated)', display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: 6, border: '1px solid var(--border-light)', cursor: 'pointer' }}>
+            <FlintLogo size={16} />
           </button>
 
           <RibbonBtn icon={<PanelLeftOpen size={16} />} active={sidebarOpen} onClick={() => dispatch({ type: 'TOGGLE_SIDEBAR' })} title={t('app.toolbar.toggleSidebar')} />
@@ -201,8 +201,11 @@ function AppContent() {
           return (
             <div className="flex-1 flex flex-col min-w-0" style={{ background: 'var(--bg-base)' }}>
 
+              {/* Tab bar at top of workspace */}
+              <TabBar />
+
               {/* Note title bar */}
-              <div className="flex items-center px-4 shrink-0" style={{ height: 38, borderBottom: '1px solid var(--border)', background: 'linear-gradient(180deg, var(--bg-elevated), var(--bg-base))' }}>
+              <div className="flex items-center px-4 shrink-0" style={{ height: 36, borderBottom: '1px solid var(--border)', background: 'var(--bg-base)' }}>
                 <span style={{ fontSize: 13, fontWeight: 500, color: 'var(--text)', flex: 1 }}>{activeNote.title}</span>
                 <div className="flex items-center gap-1">
                   {state.appSettings.editorStyle !== 'tiptap' && ([
@@ -213,7 +216,7 @@ function AppContent() {
                     <button key={v.mode} title={v.label}
                       className="flex items-center gap-1"
                       style={{
-                        padding: '4px 8px', borderRadius: 6, border: '1px solid transparent', cursor: 'pointer', fontSize: 11,
+                        padding: '4px 8px', borderRadius: 5, border: 'none', cursor: 'pointer', fontSize: 11,
                         background: viewMode === v.mode ? 'var(--bg-elevated)' : 'transparent',
                         color: viewMode === v.mode ? 'var(--text)' : 'var(--text-dim)',
                         transition: 'all 0.1s',
@@ -225,8 +228,8 @@ function AppContent() {
                 </div>
               </div>
 
-              {/* Formatting toolbar — buttons now work! */}
-              <div className="flex items-center gap-0.5 px-4 shrink-0" style={{ height: 34, borderBottom: '1px solid var(--border)', background: 'var(--bg-surface)' }}>
+              {/* Formatting toolbar */}
+              <div className="flex items-center gap-0.5 px-4 shrink-0" style={{ height: 32, borderBottom: '1px solid var(--border)', background: 'var(--bg-base)' }}>
                 {[
                   { icon: <Bold size={13} />, title: 'Bold', fmt: 'bold' },
                   { icon: <Italic size={13} />, title: 'Italic', fmt: 'italic' },
@@ -247,9 +250,6 @@ function AppContent() {
                   </button>
                 ))}
               </div>
-
-              {/* Tab bar */}
-              <TabBar />
 
               {/* Content */}
               <div className="flex-1 min-h-0 flex">
@@ -298,14 +298,14 @@ function RibbonBtn({ icon, onClick, active, title }: { icon: React.ReactNode; on
     <button title={title}
       className="flex items-center justify-center"
       style={{
-        width: 34, height: 34, borderRadius: 6, border: 'none',
+        width: 28, height: 28, borderRadius: 6, border: 'none',
         background: active ? 'var(--bg-elevated)' : 'transparent',
-        color: active ? 'var(--text)' : 'var(--text-dim)',
+        color: active ? 'var(--accent-hover)' : 'var(--text-muted)',
         cursor: 'pointer', transition: 'all 0.1s',
       }}
       onClick={onClick}
       onMouseEnter={e => { if (!active) { e.currentTarget.style.background = 'var(--bg-hover)'; e.currentTarget.style.color = 'var(--text)'; } }}
-      onMouseLeave={e => { if (!active) { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = 'var(--text-dim)'; } }}>
+      onMouseLeave={e => { if (!active) { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = 'var(--text-muted)'; } }}>
       {icon}
     </button>
   );
