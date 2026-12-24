@@ -32,7 +32,7 @@
   <img width="1000"  alt="flint" src="https://github.com/user-attachments/assets/be3a4a70-11ad-4cb9-85ce-ff13b725fdb9" />
   <br>
   <img src="assets/flint-demo.webp" alt="Flint Demo" width="48%" />
-  <img src="assets/flint-canvas.webp" alt="Flint Canvas Demo" width="48%" />
+  <img src="assets/flint-canvas.webp?v=2" alt="Flint Canvas Demo" width="48%" />
 </p>
 <!--
 https://github.com/user-attachments/assets/8f570dfe-9b1c-4076-8c05-b6f0e0d29be1
