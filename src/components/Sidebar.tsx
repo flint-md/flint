@@ -21,10 +21,6 @@ export function Sidebar() {
   const rootNotes = filtered.filter(n => !n.folderId && !n.pinned);
   const folders = state.folders;
 
-  const allTags = Array.from(new Set(state.notes.flatMap(n => {
-    const matches = n.content.matchAll(/#(\w+)/g);
-    return Array.from(matches, m => m[1]);
-  })));
   const activeVault = state.vaults.find(v => v.id === state.activeVaultId);
 
   return (
@@ -157,22 +153,6 @@ export function Sidebar() {
             onClick={() => dispatch({ type: 'OPEN_TAB', payload: note.id })}
             onContext={(e) => { e.preventDefault(); setCtx({ type: 'note', id: note.id, x: e.clientX, y: e.clientY }); }} />
         ))}
-
-        {/* Tags */}
-        {allTags.length > 0 && (
-          <>
-            <div style={{ padding: '8px 12px 4px', fontSize: 10, fontWeight: 600, color: 'var(--text-dim)', textTransform: 'uppercase', letterSpacing: '0.06em', borderTop: '1px solid var(--border)', marginTop: 4, paddingTop: 8 }}>
-              {t('sidebar.tags')}
-            </div>
-            <div style={{ padding: '0 12px 8px', display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-              {allTags.slice(0, 12).map(tag => (
-                <span key={tag} style={{ padding: '2px 6px', background: 'var(--bg-deep)', border: '1px solid var(--border)', borderRadius: 4, fontSize: 10, color: 'var(--text-muted)' }}>
-                  #{tag}
-                </span>
-              ))}
-            </div>
-          </>
-        )}
       </div>
 
       {/* Bottom vault switcher pill */}
