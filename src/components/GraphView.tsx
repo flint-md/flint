@@ -12,8 +12,8 @@ import {
   ChevronDown,
   ChevronRight,
   Plus,
-  Trash2,
-  Sparkles
+  Sparkles,
+  Maximize2
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
@@ -32,6 +32,7 @@ interface GNode {
   tags: string[];
   createdAt: number;
   hoverAlpha: number;
+  hoverScale: number;
 }
 
 interface GEdge {
@@ -52,7 +53,24 @@ function graphSettingsKey(vaultId: string | null) {
   return `flint-graph-settings-v3-${vaultId || 'default'}`;
 }
 
+function matchesNodeQuery(n: GNode, rawQuery: string): boolean {
+  const q = rawQuery.trim().toLowerCase();
+  if (!q) return false;
+  if (q.startsWith('tag:') || q.startsWith('#')) {
+    const targetTag = q.replace(/^tag:/, '');
+    const normalized = targetTag.startsWith('#') ? targetTag : `#${targetTag}`;
+    return n.tags.some((tg) => tg.toLowerCase() === normalized) || n.title.toLowerCase() === normalized;
+  }
+  if (q.startsWith('path:')) {
+    const pathQ = q.replace(/^path:/, '');
+    return n.group.toLowerCase().includes(pathQ);
+  }
+  return n.title.toLowerCase().includes(q) || n.group.toLowerCase().includes(q);
+}
+
 interface GraphSettingsState {
+  localGraph: boolean;
+  localDepth: number;
   showTags: boolean;
   showOrphans: boolean;
   showUnresolved: boolean;
@@ -68,6 +86,8 @@ interface GraphSettingsState {
 }
 
 const DEFAULT_SETTINGS: GraphSettingsState = {
+  localGraph: false,
+  localDepth: 1,
   showTags: false,
   showOrphans: true,
   showUnresolved: false,
@@ -93,7 +113,9 @@ export function GraphView() {
   const dragStartRef = useRef({ x: 0, y: 0 });
   const wasDragRef = useRef(false);
   const panRef = useRef({ x: 0, y: 0, dragging: false, sx: 0, sy: 0 });
+  const targetPanRef = useRef({ x: 0, y: 0 });
   const zoomRef = useRef(1);
+  const targetZoomRef = useRef(1);
   const animRef = useRef(0);
   const physicsRef = useRef(true);
   const hoverRef = useRef<string | null>(null);
@@ -200,6 +222,7 @@ export function GraphView() {
           tags: tagMatches,
           createdAt: n.createdAt || idx,
           hoverAlpha: 1,
+          hoverScale: 1,
         });
       });
 
@@ -228,6 +251,7 @@ export function GraphView() {
                 tags: [],
                 createdAt: n.createdAt || Date.now(),
                 hoverAlpha: 1,
+                hoverScale: 1,
               });
             }
             addEdge(n.id, unresolvedId);
@@ -253,6 +277,7 @@ export function GraphView() {
                 tags: [tag],
                 createdAt: n.createdAt || Date.now(),
                 hoverAlpha: 1,
+                hoverScale: 1,
               });
             }
             addEdge(n.id, tagId);
@@ -260,13 +285,38 @@ export function GraphView() {
         }
       });
 
-      // 3. Apply orphan filter and finalize connection counts
+      // 3. Apply orphan filter, local graph BFS filter, and finalize connection counts
       let finalNodes = Array.from(nodeMap.values()).map((n) => ({
         ...n,
         conns: adjCount.get(n.id) || 0,
       }));
 
-      if (!settings.showOrphans) {
+      if (settings.localGraph && state.activeNoteId && nodeMap.has(state.activeNoteId)) {
+        const adj = new Map<string, string[]>();
+        for (const e of edgeList) {
+          if (!adj.has(e.from)) adj.set(e.from, []);
+          if (!adj.has(e.to)) adj.set(e.to, []);
+          adj.get(e.from)!.push(e.to);
+          adj.get(e.to)!.push(e.from);
+        }
+        const visited = new Set<string>([state.activeNoteId]);
+        let frontier = [state.activeNoteId];
+        for (let depth = 0; depth < settings.localDepth && frontier.length > 0; depth++) {
+          const next: string[] = [];
+          for (const id of frontier) {
+            for (const neighbor of adj.get(id) || []) {
+              if (!visited.has(neighbor)) {
+                visited.add(neighbor);
+                next.push(neighbor);
+              }
+            }
+          }
+          frontier = next;
+        }
+        finalNodes = finalNodes.filter((n) => visited.has(n.id));
+      }
+
+      if (!settings.showOrphans && !(settings.localGraph && state.activeNoteId)) {
         finalNodes = finalNodes.filter((n) => n.conns > 0);
       }
 
@@ -280,7 +330,16 @@ export function GraphView() {
       edgesRef.current = finalEdges;
       setGraphStats({ nodes: finalNodes.length, edges: finalEdges.length });
     },
-    [state.notes, state.folders, settings.showTags, settings.showOrphans, settings.showUnresolved]
+    [
+      state.notes,
+      state.folders,
+      state.activeNoteId,
+      settings.localGraph,
+      settings.localDepth,
+      settings.showTags,
+      settings.showOrphans,
+      settings.showUnresolved,
+    ]
   );
 
   // Resize canvas with devicePixelRatio for razor-sharp rendering
@@ -342,21 +401,8 @@ export function GraphView() {
 
     const resolveGroupColor = (n: GNode, rules: ColorGroupRule[]): string | null => {
       for (const rule of rules) {
-        const q = rule.query.trim().toLowerCase();
-        if (!q) continue;
-        if (q.startsWith('tag:') || q.startsWith('#')) {
-          const targetTag = q.replace(/^tag:/, '');
-          const normalized = targetTag.startsWith('#') ? targetTag : `#${targetTag}`;
-          if (n.tags.some((tg) => tg.toLowerCase() === normalized) || n.title.toLowerCase() === normalized) {
-            return rule.color;
-          }
-        } else if (q.startsWith('path:')) {
-          const pathQ = q.replace(/^path:/, '');
-          if (n.group.toLowerCase().includes(pathQ)) return rule.color;
-        } else {
-          if (n.title.toLowerCase().includes(q) || n.group.toLowerCase().includes(q)) {
-            return rule.color;
-          }
+        if (rule.query.trim() && matchesNodeQuery(n, rule.query)) {
+          return rule.color;
         }
       }
       return null;
@@ -366,27 +412,36 @@ export function GraphView() {
       if (!physicsRef.current) return;
       const s = settingsRef.current;
       const nodes = nodesRef.current;
-      const nodeById = new Map(nodes.map((n) => [n.id, n]));
+      const activeSlice = Math.min(nodes.length, visibleCount);
+      const activeNodes = nodes.slice(0, activeSlice);
+      const nodeById = new Map(activeNodes.map((n) => [n.id, n]));
       const edges = edgesRef.current;
       const cx = sizeRef.current.w / 2;
       const cy = sizeRef.current.h / 2;
+      const repelStrength = s.repelForce * s.repelForce * 60;
+      const linkStiffness = s.linkForce * 0.04;
+      const centerPull = s.centerForce * 0.0018;
+      const maxRadius = Math.max(180, Math.min(sizeRef.current.w || 800, sizeRef.current.h || 600) * 0.42);
 
-      const activeSlice = Math.min(nodes.length, visibleCount);
-      const repelStrength = s.repelForce * s.repelForce * 16;
-      const linkStiffness = s.linkForce * 0.015;
-      const centerPull = s.centerForce * 0.018;
-      const maxRadius = Math.max(160, Math.min(sizeRef.current.w || 800, sizeRef.current.h || 600) * 0.38);
-
-      // 1. Repulsion between nodes
+      // 1. Repulsion + soft collision avoidance between nodes
       for (let i = 0; i < activeSlice; i++) {
         const ni = nodes[i];
+        const ri = getNodeRadius(ni, s.nodeSize);
         for (let j = i + 1; j < activeSlice; j++) {
           const nj = nodes[j];
+          const rj = getNodeRadius(nj, s.nodeSize);
           const dx = nj.x - ni.x;
           const dy = nj.y - ni.y;
-          const distSq = Math.max(dx * dx + dy * dy, 25);
+          const rawDistSq = dx * dx + dy * dy;
+          const distSq = Math.max(rawDistSq, 140);
           const dist = Math.sqrt(distSq);
-          const f = repelStrength / distSq;
+          let f = repelStrength / distSq;
+
+          const minSep = ri + rj + 10;
+          if (dist < minSep) {
+            f += (minSep - dist) * 0.12;
+          }
+
           const fx = (dx / dist) * f;
           const fy = (dy / dist) * f;
           ni.vx -= fx;
@@ -396,7 +451,7 @@ export function GraphView() {
         }
       }
 
-      // 2. Spring attraction along edges
+      // 2. Elastic spring attraction along edges (responsive when dragging)
       for (const e of edges) {
         const a = nodeById.get(e.from);
         const b = nodeById.get(e.to);
@@ -413,7 +468,7 @@ export function GraphView() {
         b.vy -= fy;
       }
 
-      // 3. Center gravity + soft circular containment (keeps overall round shape)
+      // 3. Gentle center gravity + soft circular constellation boundary
       for (let i = 0; i < activeSlice; i++) {
         const n = nodes[i];
         const dx = cx - n.x;
@@ -424,12 +479,12 @@ export function GraphView() {
         const distFromCenter = Math.hypot(dx, dy);
         if (distFromCenter > maxRadius) {
           const excess = (distFromCenter - maxRadius) / distFromCenter;
-          n.vx += dx * excess * 0.12;
-          n.vy += dy * excess * 0.12;
+          n.vx += dx * excess * 0.045;
+          n.vy += dy * excess * 0.045;
         }
       }
 
-      // 4. Damping & integration
+      // 4. Velocity decay & integration
       for (let i = 0; i < activeSlice; i++) {
         const n = nodes[i];
         if (n.id === dragRef.current) {
@@ -437,12 +492,12 @@ export function GraphView() {
           n.vy = 0;
           continue;
         }
-        n.vx *= 0.84;
-        n.vy *= 0.84;
+        n.vx *= 0.72;
+        n.vy *= 0.72;
         const speed = Math.sqrt(n.vx * n.vx + n.vy * n.vy);
-        if (speed > 14) {
-          n.vx = (n.vx / speed) * 14;
-          n.vy = (n.vy / speed) * 14;
+        if (speed > 18) {
+          n.vx = (n.vx / speed) * 18;
+          n.vy = (n.vy / speed) * 18;
         }
         n.x += n.vx;
         n.y += n.vy;
@@ -464,6 +519,13 @@ export function GraphView() {
 
       simulate(visibleCount);
 
+      // Smooth camera interpolation for fluid wheel zoom
+      if (!panRef.current.dragging) {
+        zoomRef.current += (targetZoomRef.current - zoomRef.current) * 0.25;
+        panRef.current.x += (targetPanRef.current.x - panRef.current.x) * 0.25;
+        panRef.current.y += (targetPanRef.current.y - panRef.current.y) * 0.25;
+      }
+
       const dpr = window.devicePixelRatio || 1;
       const w = sizeRef.current.w;
       const h = sizeRef.current.h;
@@ -475,11 +537,11 @@ export function GraphView() {
       const edges = edgesRef.current.filter((e) => visibleIdSet.has(e.from) && visibleIdSet.has(e.to));
 
       const css = getComputedStyle(document.body);
-      const bgBase = css.getPropertyValue('--bg-base').trim() || '#1e1e1e';
+      const bgBase = css.getPropertyValue('--bg-base').trim() || '#16181d';
       const textCol = css.getPropertyValue('--text').trim() || '#dadada';
       const textMuted = css.getPropertyValue('--text-muted').trim() || '#888888';
-      const borderCol = css.getPropertyValue('--border').trim() || '#363636';
-      const accentCol = '#3b82f6';
+      const accentCol = css.getPropertyValue('--accent').trim() || '#7c3aed';
+      const accentHover = css.getPropertyValue('--accent-hover').trim() || accentCol;
 
       ctx.save();
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -489,8 +551,8 @@ export function GraphView() {
       ctx.fillStyle = bgBase;
       ctx.fillRect(0, 0, w, h);
 
-      const queryLower = filterQueryRef.current.trim().toLowerCase();
-      const matchesFilter = (n: GNode) => !queryLower || n.title.toLowerCase().includes(queryLower);
+      const queryTrimmed = filterQueryRef.current.trim();
+      const matchesFilter = (n: GNode) => !queryTrimmed || matchesNodeQuery(n, queryTrimmed);
 
       // Focus node = hovered node, or active note if nothing hovered
       const focusId = hoverRef.current;
@@ -514,18 +576,18 @@ export function GraphView() {
         const isFocusedEdge = focusId !== null && (e.from === focusId || e.to === focusId);
         const targetAlpha = focusId
           ? isFocusedEdge
-            ? 1
-            : 0.1
-          : queryLower && !matchesFilter(a) && !matchesFilter(b)
-          ? 0.12
-          : 0.65;
+            ? 0.92
+            : 0.07
+          : queryTrimmed && !matchesFilter(a) && !matchesFilter(b)
+          ? 0.1
+          : 0.55;
 
         e.hoverAlpha += (targetAlpha - e.hoverAlpha) * 0.18;
 
         ctx.save();
         ctx.globalAlpha = e.hoverAlpha;
-        ctx.strokeStyle = isFocusedEdge ? accentCol : borderCol;
-        ctx.lineWidth = (isFocusedEdge ? 1.5 : 0.9) * s.linkThickness / Math.max(0.5, Math.sqrt(z));
+        ctx.strokeStyle = isFocusedEdge ? accentCol : 'rgba(170, 180, 196, 0.45)';
+        ctx.lineWidth = (isFocusedEdge ? 1.5 : 0.85) * s.linkThickness / Math.max(0.55, Math.sqrt(z));
         ctx.beginPath();
         ctx.moveTo(a.x, a.y);
         ctx.lineTo(b.x, b.y);
@@ -562,8 +624,9 @@ export function GraphView() {
       for (const n of nodes) {
         const r = getNodeRadius(n, s.nodeSize);
         const isHovered = n.id === hoverRef.current;
+        const isActiveNote = n.id === activeNoteIdRef.current;
         const isFocusNeighbor = focusNeighbors.has(n.id);
-        const isDimmedBySearch = queryLower !== '' && !matchesFilter(n);
+        const isDimmedBySearch = queryTrimmed !== '' && !matchesFilter(n);
 
         const targetAlpha = focusId
           ? isHovered || isFocusNeighbor
@@ -573,14 +636,17 @@ export function GraphView() {
           ? 0.18
           : 1;
 
-        n.hoverAlpha += (targetAlpha - n.hoverAlpha) * 0.18;
+        const targetScale = isHovered ? 1.32 : isFocusNeighbor ? 1.12 : 1;
+        n.hoverAlpha += (targetAlpha - n.hoverAlpha) * 0.2;
+        n.hoverScale += (targetScale - n.hoverScale) * 0.22;
 
+        const drawR = r * n.hoverScale;
         const customColor = resolveGroupColor(n, s.colorGroups);
         let fill = textMuted;
         if (isHovered) {
           fill = accentCol;
         } else if (isFocusNeighbor) {
-          fill = '#60a5fa';
+          fill = accentHover;
         } else if (customColor) {
           fill = customColor;
         } else if (n.kind === 'tag') {
@@ -588,23 +654,23 @@ export function GraphView() {
         } else if (n.kind === 'unresolved') {
           fill = textMuted;
         } else {
-          fill = '#9ca3af';
+          fill = '#d0d6e0';
         }
 
         ctx.save();
         ctx.globalAlpha = n.kind === 'unresolved' ? n.hoverAlpha * 0.45 : n.hoverAlpha;
 
-        // Subtle focus ring only on hovered node
-        if (isHovered) {
+        // Subtle focus ring on hovered node or active note
+        if (isHovered || (!focusId && isActiveNote)) {
           ctx.beginPath();
-          ctx.arc(n.x, n.y, r + 2.5 / Math.max(0.6, z), 0, Math.PI * 2);
+          ctx.arc(n.x, n.y, drawR + 2.5 / Math.max(0.6, z), 0, Math.PI * 2);
           ctx.strokeStyle = accentCol;
           ctx.lineWidth = 1.5 / Math.max(0.6, z);
           ctx.stroke();
         }
 
         ctx.beginPath();
-        ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
+        ctx.arc(n.x, n.y, drawR, 0, Math.PI * 2);
         ctx.fillStyle = fill;
         ctx.fill();
         ctx.restore();
@@ -687,8 +753,12 @@ export function GraphView() {
         n.vy = 0;
       }
     } else if (panRef.current.dragging) {
-      panRef.current.x = e.clientX - panRef.current.sx;
-      panRef.current.y = e.clientY - panRef.current.sy;
+      const nextX = e.clientX - panRef.current.sx;
+      const nextY = e.clientY - panRef.current.sy;
+      panRef.current.x = nextX;
+      panRef.current.y = nextY;
+      targetPanRef.current.x = nextX;
+      targetPanRef.current.y = nextY;
     } else {
       const n = getNodeAt(mx, my);
       hoverRef.current = n ? n.id : null;
@@ -725,38 +795,82 @@ export function GraphView() {
     panRef.current.dragging = false;
   };
 
-  // Cursor-centered smooth wheel zoom
-  const handleWheel = (e: React.WheelEvent) => {
-    e.preventDefault();
-    const rect = canvasRef.current!.getBoundingClientRect();
-    const mx = e.clientX - rect.left;
-    const my = e.clientY - rect.top;
+  // Cursor-centered smooth wheel zoom (non-passive listener avoids browser warning)
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      const mx = e.clientX - rect.left;
+      const my = e.clientY - rect.top;
 
-    const oldZoom = zoomRef.current;
-    const factor = e.deltaY < 0 ? 1.1 : 0.9;
-    const nextZoom = Math.max(0.12, Math.min(6, oldZoom * factor));
+      const oldZoom = targetZoomRef.current;
+      const factor = e.deltaY < 0 ? 1.12 : 0.89;
+      const nextZoom = Math.max(0.12, Math.min(6, oldZoom * factor));
 
-    const worldX = (mx - panRef.current.x) / oldZoom;
-    const worldY = (my - panRef.current.y) / oldZoom;
+      const worldX = (mx - targetPanRef.current.x) / oldZoom;
+      const worldY = (my - targetPanRef.current.y) / oldZoom;
 
-    zoomRef.current = nextZoom;
-    panRef.current.x = mx - worldX * nextZoom;
-    panRef.current.y = my - worldY * nextZoom;
-  };
+      targetZoomRef.current = nextZoom;
+      targetPanRef.current.x = mx - worldX * nextZoom;
+      targetPanRef.current.y = my - worldY * nextZoom;
+    };
+    canvas.addEventListener('wheel', onWheel, { passive: false });
+    return () => canvas.removeEventListener('wheel', onWheel);
+  }, []);
+
+  // Escape closes controls drawer first, then closes graph view
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (showControls) {
+        setShowControls(false);
+      } else {
+        dispatch({ type: 'TOGGLE_GRAPH_VIEW' });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showControls, dispatch]);
 
   const zoomAtCenter = (factor: number) => {
     const cx = sizeRef.current.w / 2;
     const cy = sizeRef.current.h / 2;
-    const oldZoom = zoomRef.current;
+    const oldZoom = targetZoomRef.current;
     const nextZoom = Math.max(0.12, Math.min(6, oldZoom * factor));
-    const worldX = (cx - panRef.current.x) / oldZoom;
-    const worldY = (cy - panRef.current.y) / oldZoom;
-    zoomRef.current = nextZoom;
-    panRef.current.x = cx - worldX * nextZoom;
-    panRef.current.y = cy - worldY * nextZoom;
+    const worldX = (cx - targetPanRef.current.x) / oldZoom;
+    const worldY = (cy - targetPanRef.current.y) / oldZoom;
+    targetZoomRef.current = nextZoom;
+    targetPanRef.current.x = cx - worldX * nextZoom;
+    targetPanRef.current.y = cy - worldY * nextZoom;
+  };
+
+  const fitToView = () => {
+    const nodes = nodesRef.current;
+    const w = sizeRef.current.w;
+    const h = sizeRef.current.h;
+    if (!nodes.length || !w || !h) return;
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const n of nodes) {
+      if (n.x < minX) minX = n.x;
+      if (n.x > maxX) maxX = n.x;
+      if (n.y < minY) minY = n.y;
+      if (n.y > maxY) maxY = n.y;
+    }
+    const gw = Math.max(60, maxX - minX);
+    const gh = Math.max(60, maxY - minY);
+    const nextZoom = Math.max(0.2, Math.min(2.5, Math.min((w * 0.78) / gw, (h * 0.78) / gh)));
+    const gcx = (minX + maxX) / 2;
+    const gcy = (minY + maxY) / 2;
+    targetZoomRef.current = nextZoom;
+    targetPanRef.current.x = w / 2 - gcx * nextZoom;
+    targetPanRef.current.y = h / 2 - gcy * nextZoom;
   };
 
   const resetView = () => {
+    targetZoomRef.current = 1;
+    targetPanRef.current = { x: 0, y: 0 };
     zoomRef.current = 1;
     panRef.current = { x: 0, y: 0, dragging: false, sx: 0, sy: 0 };
     buildGraph(false);
@@ -779,7 +893,7 @@ export function GraphView() {
     }));
   };
 
-  const sliderStyle = { width: '100%', accentColor: '#3b82f6', margin: 0, cursor: 'pointer' };
+  const sliderStyle = { width: '100%', accentColor: 'var(--accent)', margin: 0, cursor: 'pointer' };
 
   return (
     <div className="fixed inset-0 animate-fade-in" style={{ zIndex: 100, background: 'var(--bg-base)' }}>
@@ -789,9 +903,59 @@ export function GraphView() {
         onMouseMove={handleMove}
         onMouseUp={handleUp}
         onMouseLeave={handleUp}
-        onWheel={handleWheel}
         style={{ display: 'block', width: '100%', height: '100%' }}
       />
+
+      {/* Top-Left Global / Local Graph Switcher */}
+      {state.activeNoteId && (
+        <div
+          style={{
+            position: 'absolute',
+            top: 14,
+            left: 14,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 2,
+            background: 'var(--bg-surface)',
+            border: '1px solid var(--border)',
+            borderRadius: 6,
+            padding: 3,
+            zIndex: 20,
+            boxShadow: '0 2px 8px rgba(0,0,0,0.2)',
+          }}
+        >
+          <button
+            onClick={() => setSettings((s) => ({ ...s, localGraph: false }))}
+            style={{
+              padding: '4px 10px',
+              borderRadius: 4,
+              border: 'none',
+              background: !settings.localGraph ? 'var(--bg-elevated)' : 'transparent',
+              color: !settings.localGraph ? 'var(--text)' : 'var(--text-muted)',
+              fontSize: 11,
+              fontWeight: !settings.localGraph ? 600 : 500,
+              cursor: 'pointer',
+            }}
+          >
+            {t('graph.global', 'Global')}
+          </button>
+          <button
+            onClick={() => setSettings((s) => ({ ...s, localGraph: true }))}
+            style={{
+              padding: '4px 10px',
+              borderRadius: 4,
+              border: 'none',
+              background: settings.localGraph ? 'var(--bg-elevated)' : 'transparent',
+              color: settings.localGraph ? 'var(--text)' : 'var(--text-muted)',
+              fontSize: 11,
+              fontWeight: settings.localGraph ? 600 : 500,
+              cursor: 'pointer',
+            }}
+          >
+            {t('graph.local', 'Local')}
+          </button>
+        </div>
+      )}
 
       {/* Top-Right Close + Settings Controls */}
       <div
@@ -816,7 +980,7 @@ export function GraphView() {
               borderRadius: 6,
               background: showControls ? 'var(--bg-elevated)' : 'var(--bg-surface)',
               border: '1px solid var(--border)',
-              color: showControls ? '#3b82f6' : 'var(--text-secondary)',
+              color: showControls ? 'var(--accent)' : 'var(--text-secondary)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
@@ -855,7 +1019,8 @@ export function GraphView() {
               width: 280,
               maxHeight: 'calc(100vh - 80px)',
               overflowY: 'auto',
-              background: 'var(--bg-surface)',
+              background: 'color-mix(in srgb, var(--bg-surface) 90%, transparent)',
+              backdropFilter: 'blur(12px)',
               border: '1px solid var(--border)',
               borderRadius: 8,
               boxShadow: '0 10px 30px rgba(0,0,0,0.35)',
@@ -863,9 +1028,38 @@ export function GraphView() {
               fontSize: 12,
             }}
           >
+            {/* Drawer Header */}
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                padding: '8px 12px',
+              }}
+            >
+              <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--text)' }}>
+                {t('graph.settings')}
+              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+                <button
+                  onClick={() => setSettings(DEFAULT_SETTINGS)}
+                  title={t('graph.restoreDefaults', 'Restore default settings')}
+                  style={{ ...miniBtnStyle, width: 24, height: 24 }}
+                >
+                  <RotateCcw size={13} />
+                </button>
+                <button
+                  onClick={() => setShowControls(false)}
+                  title={t('common.close', 'Close')}
+                  style={{ ...miniBtnStyle, width: 24, height: 24 }}
+                >
+                  <X size={13} />
+                </button>
+              </div>
+            </div>
             {/* Section 1: Filters */}
             <SectionHeader
-              title="Filters"
+              title={t('graph.filters', 'Filters')}
               open={openSections.filters}
               onToggle={() => toggleSection('filters')}
             />
@@ -907,18 +1101,31 @@ export function GraphView() {
                   )}
                 </div>
 
+                {settings.localGraph && state.activeNoteId && (
+                  <SliderRow
+                    label={t('graph.depth')}
+                    value={`${settings.localDepth}`}
+                    min={1}
+                    max={3}
+                    step={1}
+                    numValue={settings.localDepth}
+                    onChange={(v) => setSettings((s) => ({ ...s, localDepth: v }))}
+                    style={sliderStyle}
+                  />
+                )}
+
                 <ToggleRow
-                  label="Tags"
+                  label={t('graph.tags', 'Tags')}
                   checked={settings.showTags}
                   onChange={(v) => setSettings((s) => ({ ...s, showTags: v }))}
                 />
                 <ToggleRow
-                  label="Orphans"
+                  label={t('graph.orphans', 'Orphans')}
                   checked={settings.showOrphans}
                   onChange={(v) => setSettings((s) => ({ ...s, showOrphans: v }))}
                 />
                 <ToggleRow
-                  label="Existing files only"
+                  label={t('graph.existingOnly', 'Existing files only')}
                   checked={!settings.showUnresolved}
                   onChange={(v) => setSettings((s) => ({ ...s, showUnresolved: !v }))}
                 />
@@ -927,7 +1134,7 @@ export function GraphView() {
 
             {/* Section 2: Groups */}
             <SectionHeader
-              title="Groups"
+              title={t('graph.groups', 'Groups')}
               open={openSections.groups}
               onToggle={() => toggleSection('groups')}
             />
@@ -958,27 +1165,41 @@ export function GraphView() {
                         outline: 'none',
                       }}
                     />
-                    <input
-                      type="color"
-                      value={grp.color}
-                      onChange={(e) =>
-                        setSettings((s) => ({
-                          ...s,
-                          colorGroups: s.colorGroups.map((g) =>
-                            g.id === grp.id ? { ...g, color: e.target.value } : g
-                          ),
-                        }))
-                      }
+                    <label
+                      title="Pick group color"
                       style={{
-                        width: 22,
-                        height: 22,
-                        border: 'none',
+                        width: 18,
+                        height: 18,
                         borderRadius: '50%',
-                        background: 'none',
+                        background: grp.color,
+                        border: '1px solid var(--border)',
                         cursor: 'pointer',
-                        padding: 0,
+                        flexShrink: 0,
+                        position: 'relative',
+                        overflow: 'hidden',
                       }}
-                    />
+                    >
+                      <input
+                        type="color"
+                        value={grp.color}
+                        onChange={(e) =>
+                          setSettings((s) => ({
+                            ...s,
+                            colorGroups: s.colorGroups.map((g) =>
+                              g.id === grp.id ? { ...g, color: e.target.value } : g
+                            ),
+                          }))
+                        }
+                        style={{
+                          position: 'absolute',
+                          inset: 0,
+                          opacity: 0,
+                          cursor: 'pointer',
+                          width: '100%',
+                          height: '100%',
+                        }}
+                      />
+                    </label>
                     <button
                       onClick={() =>
                         setSettings((s) => ({
@@ -988,7 +1209,7 @@ export function GraphView() {
                       }
                       style={{ background: 'none', border: 'none', color: 'var(--text-dim)', cursor: 'pointer', padding: 2 }}
                     >
-                      <Trash2 size={12} />
+                      <X size={12} />
                     </button>
                   </div>
                 ))}
@@ -997,7 +1218,7 @@ export function GraphView() {
                   style={{
                     width: '100%',
                     padding: '5px 0',
-                    background: '#3b82f6',
+                    background: 'var(--accent)',
                     border: 'none',
                     borderRadius: 5,
                     color: '#fff',
@@ -1010,26 +1231,26 @@ export function GraphView() {
                     gap: 4,
                   }}
                 >
-                  <Plus size={12} /> New group
+                  <Plus size={12} /> {t('graph.newGroup', 'New group')}
                 </button>
               </div>
             )}
 
             {/* Section 3: Display */}
             <SectionHeader
-              title="Display"
+              title={t('graph.display', 'Display')}
               open={openSections.display}
               onToggle={() => toggleSection('display')}
             />
             {openSections.display && (
               <div style={{ padding: '4px 14px 12px', display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <ToggleRow
-                  label="Arrows"
+                  label={t('graph.arrows', 'Arrows')}
                   checked={settings.showArrows}
                   onChange={(v) => setSettings((s) => ({ ...s, showArrows: v }))}
                 />
                 <SliderRow
-                  label="Text fade threshold"
+                  label={t('graph.textFadeThreshold', 'Text fade threshold')}
                   value={settings.textFadeThreshold.toFixed(1)}
                   min={-3}
                   max={3}
@@ -1039,7 +1260,7 @@ export function GraphView() {
                   style={sliderStyle}
                 />
                 <SliderRow
-                  label="Node size"
+                  label={t('graph.nodeSize', 'Node size')}
                   value={settings.nodeSize.toFixed(1)}
                   min={0.3}
                   max={3}
@@ -1049,7 +1270,7 @@ export function GraphView() {
                   style={sliderStyle}
                 />
                 <SliderRow
-                  label="Link thickness"
+                  label={t('graph.linkThickness', 'Link thickness')}
                   value={settings.linkThickness.toFixed(1)}
                   min={0.2}
                   max={3}
@@ -1076,21 +1297,21 @@ export function GraphView() {
                     gap: 5,
                   }}
                 >
-                  <Sparkles size={12} color="#3b82f6" /> Animate
+                  <Sparkles size={12} color="var(--accent)" /> {t('graph.animate', 'Animate')}
                 </button>
               </div>
             )}
 
             {/* Section 4: Forces */}
             <SectionHeader
-              title="Forces"
+              title={t('graph.forces', 'Forces')}
               open={openSections.forces}
               onToggle={() => toggleSection('forces')}
             />
             {openSections.forces && (
               <div style={{ padding: '4px 14px 12px', display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <SliderRow
-                  label="Center force"
+                  label={t('graph.centerForce', 'Center force')}
                   value={settings.centerForce.toFixed(2)}
                   min={0}
                   max={1}
@@ -1100,7 +1321,7 @@ export function GraphView() {
                   style={sliderStyle}
                 />
                 <SliderRow
-                  label="Repel force"
+                  label={t('graph.repelForce', 'Repel force')}
                   value={settings.repelForce.toFixed(1)}
                   min={1}
                   max={20}
@@ -1110,7 +1331,7 @@ export function GraphView() {
                   style={sliderStyle}
                 />
                 <SliderRow
-                  label="Link force"
+                  label={t('graph.linkForce', 'Link force')}
                   value={settings.linkForce.toFixed(2)}
                   min={0}
                   max={1}
@@ -1120,7 +1341,7 @@ export function GraphView() {
                   style={sliderStyle}
                 />
                 <SliderRow
-                  label="Link distance"
+                  label={t('graph.linkDistance')}
                   value={`${settings.linkDistance}`}
                   min={50}
                   max={500}
@@ -1142,7 +1363,7 @@ export function GraphView() {
                     cursor: 'pointer',
                   }}
                 >
-                  Restore default settings
+                  {t('graph.restoreDefaults', 'Restore default settings')}
                 </button>
               </div>
             )}
@@ -1193,13 +1414,16 @@ export function GraphView() {
         <button onClick={() => zoomAtCenter(0.83)} title={t('graph.zoomOut')} style={miniBtnStyle}>
           <ZoomOut size={14} />
         </button>
+        <button onClick={fitToView} title={t('graph.fit', 'Fit to view')} style={miniBtnStyle}>
+          <Maximize2 size={14} />
+        </button>
         <button onClick={resetView} title={t('graph.reset')} style={miniBtnStyle}>
           <RotateCcw size={14} />
         </button>
         <button
           onClick={togglePhysics}
           title={isPhysicsRunning ? t('graph.pausePhysics') : t('graph.resumePhysics')}
-          style={{ ...miniBtnStyle, color: isPhysicsRunning ? 'var(--text-secondary)' : '#3b82f6' }}
+          style={{ ...miniBtnStyle, color: isPhysicsRunning ? 'var(--text-secondary)' : 'var(--accent)' }}
         >
           {isPhysicsRunning ? <Pause size={14} /> : <Play size={14} />}
         </button>
@@ -1236,7 +1460,10 @@ function SectionHeader({ title, open, onToggle }: { title: string; open: boolean
 
 function ToggleRow({ label, checked, onChange }: { label: string; checked: boolean; onChange: (val: boolean) => void }) {
   return (
-    <label
+    <div
+      onClick={() => onChange(!checked)}
+      role="switch"
+      aria-checked={checked}
       style={{
         display: 'flex',
         alignItems: 'center',
@@ -1244,16 +1471,36 @@ function ToggleRow({ label, checked, onChange }: { label: string; checked: boole
         cursor: 'pointer',
         color: 'var(--text-secondary)',
         fontSize: 12,
+        userSelect: 'none',
       }}
     >
       <span>{label}</span>
-      <input
-        type="checkbox"
-        checked={checked}
-        onChange={(e) => onChange(e.target.checked)}
-        style={{ accentColor: '#3b82f6', cursor: 'pointer' }}
-      />
-    </label>
+      <div
+        style={{
+          width: 32,
+          height: 18,
+          borderRadius: 999,
+          background: checked ? 'var(--accent)' : 'var(--border)',
+          position: 'relative',
+          transition: 'background 0.16s ease',
+          flexShrink: 0,
+        }}
+      >
+        <div
+          style={{
+            width: 14,
+            height: 14,
+            borderRadius: '50%',
+            background: '#ffffff',
+            position: 'absolute',
+            top: 2,
+            left: checked ? 16 : 2,
+            transition: 'left 0.16s ease',
+            boxShadow: '0 1px 2px rgba(0,0,0,0.25)',
+          }}
+        />
+      </div>
+    </div>
   );
 }
 
@@ -1284,6 +1531,7 @@ function SliderRow({
       </div>
       <input
         type="range"
+        className="graph-range"
         min={min}
         max={max}
         step={step}
