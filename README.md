@@ -29,10 +29,9 @@
 ---
 
 <div align="center">
-  <img src="assets/flint-demo.gif" alt="Flint Demo" width="730" />
+  <img src="assets/flint-demo.gif" alt="Flint Demo" width="530" />
+<img width="530" alt="flint-canvas" src="https://github.com/user-attachments/assets/5ba496da-a985-4f72-ad47-44189c794ae1" />
 </div>
-
-<img width="1353" height="732" alt="flint-canvas" src="https://github.com/user-attachments/assets/5ba496da-a985-4f72-ad47-44189c794ae1" />
 <!--
 https://github.com/user-attachments/assets/8f570dfe-9b1c-4076-8c05-b6f0e0d29be1
 -->
