@@ -5,16 +5,30 @@ on:
     branches:
       - main
       - rust-rewrite
-    paths-ignore:
-      - '**.md'
-      - 'LICENSE'
+    paths:
+      - 'src/**'
+      - 'src-tauri/**'
+      - 'public/**'
+      - 'index.html'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'tsconfig.json'
+      - 'vite.config.ts'
+      - '.github/workflows/ci.yml'
   push:
     branches:
       - main
       - rust-rewrite
-    paths-ignore:
-      - '**.md'
-      - 'LICENSE'
+    paths:
+      - 'src/**'
+      - 'src-tauri/**'
+      - 'public/**'
+      - 'index.html'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'tsconfig.json'
+      - 'vite.config.ts'
+      - '.github/workflows/ci.yml'
 
 permissions:
   contents: write
