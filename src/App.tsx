@@ -172,26 +172,66 @@ function AppContent() {
         {(() => {
           if (!activeNoteId || !activeNote) {
             return (
-              <div className="flex-1 flex items-center justify-center" style={{ background: 'var(--bg-base)' }}>
-                <div className="text-center animate-fade-in">
-                  <div style={{ width: 56, height: 56, borderRadius: 14, background: 'var(--bg-elevated)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 16px', border: '1px solid var(--border-light)' }}>
-                    <FlintLogo size={28} />
-                  </div>
-                  <h2 style={{ fontSize: 16, fontWeight: 600, color: 'var(--text)', marginBottom: 8 }}>{t('app.noNoteSelected')}</h2>
-                  <p style={{ color: 'var(--text-secondary)', fontSize: 13, marginBottom: 20, maxWidth: 260, lineHeight: 1.5, margin: '0 auto 20px' }}>
-                    Create a new note or select one from the sidebar.
-                  </p>
-                  <div className="flex items-center gap-2 justify-center">
-                    <button onClick={() => createNote()}
-                      className="flex items-center gap-2"
-                      style={{ padding: '7px 14px', background: 'var(--accent)', color: 'var(--bg-deep)', border: 'none', cursor: 'pointer', borderRadius: 6, fontSize: 12, fontWeight: 600 }}>
-                      <Plus size={12} /> {t('app.commands.newNote')}
-                    </button>
-                    <button onClick={() => dispatch({ type: 'TOGGLE_GRAPH_VIEW' })}
-                      className="flex items-center gap-2"
-                      style={{ padding: '7px 14px', background: 'var(--bg-elevated)', color: 'var(--text-secondary)', border: '1px solid var(--border-light)', cursor: 'pointer', borderRadius: 6, fontSize: 12 }}>
-                      <Waypoints size={12} /> Graph
-                    </button>
+              <div className="flex-1 flex flex-col items-center justify-center select-none" style={{ background: 'var(--bg-base)' }}>
+                <div className="flex flex-col items-center animate-fade-in">
+                  <svg
+                    width={148}
+                    height={148}
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    xmlns="http://www.w3.org/2000/svg"
+                    aria-hidden="true"
+                    style={{ color: '#000000', opacity: 0.24, marginBottom: 20 }}
+                  >
+                    <path
+                      d="M12 2C9.5 6 6 9 6 13.5C6 17.09 8.91 20 12.5 20C16.09 20 19 17.09 19 13.5C19 10 16 6.5 12 2Z"
+                      fill="currentColor"
+                    />
+                    <path
+                      d="M12 9.5C10.7 11.7 9.4 13.1 9.4 14.9C9.4 16.4 10.6 17.6 12 17.6C13.4 17.6 14.6 16.4 14.6 14.9C14.6 13.1 13.3 11.7 12 9.5Z"
+                      fill="var(--bg-base)"
+                      opacity="0.55"
+                    />
+                  </svg>
+
+                  <div className="flex flex-col gap-2" style={{ fontSize: 12, color: 'var(--text-dim)' }}>
+                    {[
+                      { label: t('app.commands.newNote'), keys: 'Ctrl+N', action: () => createNote() },
+                      { label: t('app.toolbar.commandPalette'), keys: 'Ctrl+P', action: () => dispatch({ type: 'TOGGLE_COMMAND_PALETTE' }) },
+                      { label: t('app.toolbar.search'), keys: 'Ctrl+Shift+F', action: () => dispatch({ type: 'TOGGLE_SEARCH' }) },
+                      { label: t('app.toolbar.graphView'), keys: 'Ctrl+G', action: () => dispatch({ type: 'TOGGLE_GRAPH_VIEW' }) },
+                    ].map((item) => (
+                      <button
+                        key={item.keys}
+                        onClick={item.action}
+                        className="flex items-center justify-between gap-8"
+                        style={{
+                          background: 'none',
+                          border: 'none',
+                          padding: '2px 6px',
+                          color: 'var(--text-dim)',
+                          cursor: 'pointer',
+                          borderRadius: 4,
+                        }}
+                        onMouseEnter={(e) => { e.currentTarget.style.color = 'var(--text-muted)'; }}
+                        onMouseLeave={(e) => { e.currentTarget.style.color = 'var(--text-dim)'; }}
+                      >
+                        <span>{item.label}</span>
+                        <kbd
+                          style={{
+                            padding: '1px 6px',
+                            fontSize: 11,
+                            background: 'var(--bg-surface)',
+                            border: '1px solid var(--border)',
+                            borderRadius: 4,
+                            color: 'var(--text-muted)',
+                            fontFamily: 'inherit',
+                          }}
+                        >
+                          {item.keys}
+                        </kbd>
+                      </button>
+                    ))}
                   </div>
                 </div>
               </div>
