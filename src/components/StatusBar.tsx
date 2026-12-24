@@ -1,6 +1,5 @@
 import { useStore } from '../store';
 import { HardDrive } from 'lucide-react';
-import { FlintLogo } from './FlintLogo';
 import { useTranslation } from 'react-i18next';
 
 export function StatusBar() {
@@ -25,10 +24,6 @@ export function StatusBar() {
       </div>
       <div className="flex items-center gap-4">
         <span style={{ color: 'var(--text-secondary)' }}>{t('statusBar.autoSaveOn')}</span>
-        <div className="flex items-center gap-1">
-          <FlintLogo size={10} />
-          <span style={{ color: 'var(--text-secondary)' }}>{t('statusBar.version')}</span>
-        </div>
       </div>
     </div>
   );

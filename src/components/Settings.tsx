@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useStore } from '../store';
-import { FlintLogo, FlintLogoLarge } from './FlintLogo';
-import { X, Type, Save, AlignLeft, Hash, WrapText, CheckSquare, Download, Upload, Trash2, Info, Brain, Wifi, WifiOff, RefreshCw, Globe, FolderOpen, FolderPlus } from 'lucide-react';
+import { FlintLogo } from './FlintLogo';
+import { X, Type, Save, AlignLeft, Hash, WrapText, CheckSquare, Download, Upload, Trash2, Brain, Wifi, WifiOff, RefreshCw, Globe, FolderOpen, FolderPlus } from 'lucide-react';
 import { fetchOllamaModels, checkOllamaStatus, checkAgentStatus } from '../services/ollama';
 import {
   isFileSystemSupported,
@@ -11,7 +11,7 @@ import {
   storeHandle,
 } from '../services/filesystem';
 import type { Note, Folder, FlintSettings } from '../types';
-import { useTranslation, Trans } from 'react-i18next';
+import { useTranslation } from 'react-i18next';
 
 export function SettingsPanel() {
   const { t } = useTranslation();
@@ -20,7 +20,7 @@ export function SettingsPanel() {
   const setSettings = (updater: (s: FlintSettings) => FlintSettings) => {
     dispatch({ type: 'UPDATE_SETTINGS', payload: updater(settings) });
   };
-  const [tab, setTab] = useState<'editor' | 'ai' | 'vault' | 'about'>('editor');
+  const [tab, setTab] = useState<'editor' | 'ai' | 'vault'>('editor');
   const [models, setModels] = useState<string[]>([]);
   const [ollamaStatus, setOllamaStatus] = useState<'checking' | 'connected' | 'disconnected'>('checking');
   const [agentUp, setAgentUp] = useState(false);
@@ -283,7 +283,7 @@ export function SettingsPanel() {
 
         {/* Tabs */}
         <div className="flex" style={{ borderBottom: '1px solid #303744', background: '#161a20' }}>
-          {(['editor', 'ai', 'vault', 'about'] as const).map(tb => (
+          {(['editor', 'ai', 'vault'] as const).map(tb => (
             <button
               key={tb}
               onClick={() => setTab(tb)}
@@ -618,28 +618,6 @@ export function SettingsPanel() {
                   style={{ padding: '10px 14px', background: '#0d0d0d', border: '1px solid #1a1a1a', borderRadius: 6, color: '#664444', cursor: 'pointer', fontSize: 12, textAlign: 'left', width: '100%' }}>
                   <Trash2 size={14} /> {t('settings.clearAllData')}
                 </button>
-              </div>
-            </div>
-          )}
-
-          {tab === t('about') && (
-            <div className="flex flex-col gap-4" style={{ textAlign: 'center', paddingTop: 20 }}>
-              <div style={{ width: 56, height: 56, borderRadius: 14, margin: '0 auto', border: '1px solid #1a1a1a', background: '#0a0a0a', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                <FlintLogoLarge size={28} />
-              </div>
-              <div>
-                <div style={{ fontSize: 18, fontWeight: 700, color: '#999' }}>{t('settings.aboutName')}</div>
-                <div style={{ fontSize: 11, color: '#444', marginTop: 4 }}>{t('settings.version')}</div>
-              </div>
-              <div style={{ fontSize: 12, color: '#555', lineHeight: 1.6, maxWidth: 340, margin: '0 auto' }}>
-                <Trans 
-                i18nKey="settings.aboutDescription"
-                components={{ strong: <strong /> }}
-                />
-              </div>
-              <div style={{ fontSize: 10, color: '#333', marginTop: 8 }}>
-                <Info size={10} style={{ display: 'inline', marginRight: 4 }} />
-                {t('settings.aboutFooter')}
               </div>
             </div>
           )}
