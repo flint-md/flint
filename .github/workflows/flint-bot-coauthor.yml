@@ -1,0 +1,31 @@
+name: Flint Bot Co-Author
+
+on:
+  pull_request_target:
+    types: [opened]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  coauthor-note:
+    if: github.actor == 'dependabot[bot]'
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Comment co-author trailer for merge
+        uses: actions/github-script@v7
+        with:
+          script: |
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body: [
+                '**flint-bot** dependency update.',
+                '',
+                'Include this trailer when using **Squash and merge** to count as co-authored:',
+                '```text',
+                'Co-authored-by: Chintan Patel <216989679+Chintanpatel24@users.noreply.github.com>',
+                '```'
+              ].join('\n')
+            });
