@@ -171,9 +171,7 @@ export function buildMemoryContext(
   return lines.join('\n');
 }
 
-// ============================================================
-// Main Chat Function — 3-Level Fallback
-// ============================================================
+// Main Chat Function - 3-Level Fallback
 
 export async function askFlintAI(
   userQuery: string,
@@ -415,9 +413,7 @@ export async function askFlintAI(
   streamBuiltin();
 }
 
-// ============================================================
 // Built-in Browser Fallback
-// ============================================================
 
 function getBuiltinResponse(
   query: string,
@@ -611,7 +607,7 @@ function getBuiltinResponse(
 
   // Summarize
   if (q.includes('summarize') || q.includes('summary')) {
-    if (!notes.length) return { content: 'Nothing to summarize — vault is empty.' };
+    if (!notes.length) return { content: 'Nothing to summarize - vault is empty.' };
     const ranked = rankNotes(q.match(/[a-z0-9][a-z0-9_-]*/g) || []).slice(0, 8);
     const picked = ranked.length ? ranked : notes.slice(0, 8);
     let resp = `Vault summary: ${notes.length} notes, ${totalConns} connections, ${openNotes.length} open notes. Key notes:\n`;

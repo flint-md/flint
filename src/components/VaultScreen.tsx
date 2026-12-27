@@ -256,7 +256,7 @@ export function VaultScreen() {
           </div>
         )}
 
-        {/* Open Folder as Vault — Primary action */}
+        {/* Open Folder as Vault - Primary action */}
         <button
           onClick={openFolderAsVault}
           disabled={loading}

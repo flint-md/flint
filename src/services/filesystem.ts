@@ -1,8 +1,6 @@
-// ============================================================
 // Flint File System Service
 // Uses Tauri native commands when running in desktop mode, and
 // the Web File System Access API + IndexedDB in browser mode.
-// ============================================================
 
 import { invoke } from '@tauri-apps/api/core';
 import { isTauri } from './platform';

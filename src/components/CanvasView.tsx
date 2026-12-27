@@ -39,9 +39,7 @@ import type {
   JSONCanvasEdge
 } from '../types';
 
-// ============================================================================
 // JSON CANVAS 1.0 SPECIFICATION PALETTE & CONSTANTS
-// ============================================================================
 
 export const CANVAS_COLORS: Record<string, { label: string; border: string; bg: string; text: string }> = {
   '1': { label: 'Red',    border: '#fb464c', bg: 'rgba(251, 70, 76, 0.07)',  text: '#fb464c' },
@@ -124,9 +122,7 @@ function saveCanvasState(vaultId: string | null, data: CanvasSnapshot) {
   }
 }
 
-// ============================================================================
 // GEOMETRY & SMART CURVES
-// ============================================================================
 
 function getSidePoint(card: CanvasCard, side: CanvasSide) {
   switch (side) {
@@ -214,9 +210,7 @@ function getBezierMidpoint(
   return { x, y };
 }
 
-// ============================================================================
 // MAIN COMPONENT
-// ============================================================================
 
 export function CanvasView() {
   const { state, dispatch } = useStore();
@@ -1131,9 +1125,7 @@ export function CanvasView() {
         fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Inter", sans-serif',
       }}
     >
-      {/* =====================================================================
-          TOP-RIGHT VERTICAL CANVAS CONTROLS
-          ===================================================================== */}
+      {/* TOP-RIGHT VERTICAL CANVAS CONTROLS */}
       <div
         data-interactive="true"
         style={{
@@ -1330,10 +1322,7 @@ export function CanvasView() {
           </button>
         </div>
       </div>
-
-      {/* =====================================================================
-          TRANSFORMED WORLD LAYER (Direct 1:1 Canvas World Coordinates)
-          ===================================================================== */}
+      {/* TRANSFORMED WORLD LAYER (Direct 1:1 Canvas World Coordinates) */}
       <div
         id="canvas-background-layer"
         style={{
@@ -1747,10 +1736,7 @@ export function CanvasView() {
           );
         })}
       </div>
-
-      {/* =====================================================================
-          SELECTED NODE FLOATING ACTION BAR (Positioned directly above node)
-          ===================================================================== */}
+      {/* SELECTED NODE FLOATING ACTION BAR (Positioned directly above node) */}
       {selectedCard && selectedNodeToolbarPos && !isReadOnly && (
         <div
           data-interactive="true"
@@ -1986,10 +1972,7 @@ export function CanvasView() {
           </button>
         </div>
       )}
-
-      {/* =====================================================================
-          FLOATING BOTTOM CARD MENU (Icon-Only Minimal Dock)
-          ===================================================================== */}
+      {/* FLOATING BOTTOM CARD MENU (Icon-Only Minimal Dock) */}
       {!isReadOnly && (
         <div
           data-interactive="true"
