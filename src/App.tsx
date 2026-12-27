@@ -18,8 +18,9 @@ import {
   PanelLeftOpen, PenLine, Eye, Columns2,
   PanelRightOpen, PanelRightClose, Plus, Waypoints, Search,
   Bold, Italic, Code, List, Link2, Heading2, Quote,
-  Command, FolderPlus, Settings, Hash, Brackets, Brain, CalendarDays, LayoutGrid,
+  Command, FolderPlus, Settings, Hash, Brackets, Brain, CalendarDays, LayoutGrid, Download,
 } from 'lucide-react';
+import { exportNoteMarkdown, exportNoteHtml, printNoteToPdf } from './utils/export';
 import i18n from './i18n';
 import { useTranslation } from 'react-i18next';
 
@@ -90,6 +91,7 @@ function AppContent() {
   const { t } = useTranslation();
   const { state, dispatch, createNote, openDailyNote } = useStore();
   const { activeNoteId, viewMode, showGraphView, showCanvasView, showSearch, showCommandPalette, sidebarOpen, rightPanelOpen, activeVaultId, settingsOpen, showAIChat } = state;
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
   
   useEffect(() => {
   i18n.changeLanguage(state.appSettings.language);
@@ -285,6 +287,49 @@ function AppContent() {
                       {v.icon}
                     </button>
                   ))}
+
+                  <div style={{ position: 'relative' }}>
+                    <button
+                      title="Export note"
+                      onClick={() => setExportMenuOpen(v => !v)}
+                      style={{
+                        padding: '4px 8px', borderRadius: 5, border: 'none', cursor: 'pointer',
+                        background: exportMenuOpen ? 'var(--bg-elevated)' : 'transparent',
+                        color: exportMenuOpen ? 'var(--text)' : 'var(--text-dim)',
+                        display: 'flex', alignItems: 'center', gap: 4, fontSize: 11,
+                      }}
+                    >
+                      <Download size={13} />
+                    </button>
+                    {exportMenuOpen && (
+                      <div
+                        style={{
+                          position: 'absolute', right: 0, top: '100%', marginTop: 4, zIndex: 50,
+                          minWidth: 150, background: 'var(--bg-surface)', border: '1px solid var(--border)',
+                          borderRadius: 6, padding: '4px 0', boxShadow: '0 8px 24px rgba(0,0,0,0.35)',
+                        }}
+                      >
+                        {[
+                          { label: 'Markdown (.md)', action: () => exportNoteMarkdown(activeNote.title, activeNote.content) },
+                          { label: 'HTML (.html)', action: () => exportNoteHtml(activeNote.title, activeNote.content) },
+                          { label: 'Print / PDF', action: () => printNoteToPdf(activeNote.title, activeNote.content) },
+                        ].map(item => (
+                          <button
+                            key={item.label}
+                            onClick={() => { item.action(); setExportMenuOpen(false); }}
+                            style={{
+                              width: '100%', textAlign: 'left', padding: '6px 12px', background: 'none',
+                              border: 'none', color: 'var(--text-secondary)', fontSize: 12, cursor: 'pointer',
+                            }}
+                            onMouseEnter={e => { e.currentTarget.style.background = 'var(--bg-hover)'; e.currentTarget.style.color = 'var(--text)'; }}
+                            onMouseLeave={e => { e.currentTarget.style.background = 'none'; e.currentTarget.style.color = 'var(--text-secondary)'; }}
+                          >
+                            {item.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
 
