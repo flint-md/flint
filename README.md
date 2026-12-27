@@ -30,15 +30,10 @@
 
 <p align="center">
   <img width="1000"  alt="flint" src="https://github.com/user-attachments/assets/be3a4a70-11ad-4cb9-85ce-ff13b725fdb9" />
-  <br>
-  <img src="assets/flint-demo.webp" alt="Flint Demo" width="48%" />
-  <img src="assets/flint-canvas.webp?v=2" alt="Flint Canvas Demo" width="48%" />
 </p>
 <!--
 https://github.com/user-attachments/assets/8f570dfe-9b1c-4076-8c05-b6f0e0d29be1
 -->
-
----
 
 ## Why Flint?
 
@@ -50,6 +45,11 @@ Most knowledge tools force a tradeoff between **privacy**, **speed**, and **AI i
 - **One Connected Workspace** - Switch seamlessly between structured Markdown writing, freeform spatial thinking on an infinite canvas, and force-directed graph exploration.
 
 ---
+
+<p align="center">
+  <img src="assets/flint-demo.webp" alt="Flint Demo" width="48%" />
+  <img src="assets/flint-canvas.webp?v=2" alt="Flint Canvas Demo" width="48%" />
+</p>
 
 ## AI Agent & System Capabilities
 
