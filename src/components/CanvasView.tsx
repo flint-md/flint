@@ -26,8 +26,10 @@ import {
   Magnet,
   Lock,
   Check,
-  Scan
+  Scan,
+  ImageDown
 } from 'lucide-react';
+import { downloadBlob } from '../utils/export';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type {
@@ -915,6 +917,78 @@ export function CanvasView() {
     setLinkInput('');
     setShowLinkModal(false);
     persistCanvas(nextCards, connectionsRef.current, snapBefore);
+  };
+
+  const exportCanvasPng = () => {
+    if (!cards.length) return;
+    const pad = 60;
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const c of cards) {
+      if (c.x < minX) minX = c.x;
+      if (c.x + c.w > maxX) maxX = c.x + c.w;
+      if (c.y < minY) minY = c.y;
+      if (c.y + c.h > maxY) maxY = c.y + c.h;
+    }
+    const w = Math.max(400, Math.ceil(maxX - minX + pad * 2));
+    const h = Math.max(300, Math.ceil(maxY - minY + pad * 2));
+    const scale = 2;
+    const canvas = document.createElement('canvas');
+    canvas.width = w * scale;
+    canvas.height = h * scale;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const css = getComputedStyle(document.body);
+    const bgBase = css.getPropertyValue('--bg-base').trim() || '#1e1e1e';
+    const bgSurface = css.getPropertyValue('--bg-surface').trim() || '#262626';
+    const borderCol = css.getPropertyValue('--border').trim() || '#333333';
+    const textCol = css.getPropertyValue('--text').trim() || '#dadada';
+    const textMuted = css.getPropertyValue('--text-muted').trim() || '#808080';
+
+    ctx.scale(scale, scale);
+    ctx.fillStyle = bgBase;
+    ctx.fillRect(0, 0, w, h);
+    ctx.translate(pad - minX, pad - minY);
+
+    const cardMap = new Map(cards.map((c) => [c.id, c]));
+    for (const conn of connections) {
+      const from = cardMap.get(conn.fromCard);
+      const to = cardMap.get(conn.toCard);
+      if (!from || !to) continue;
+      ctx.strokeStyle = borderCol;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(from.x + from.w / 2, from.y + from.h / 2);
+      ctx.lineTo(to.x + to.w / 2, to.y + to.h / 2);
+      ctx.stroke();
+    }
+
+    const sorted = [...cards].sort((a, b) => (a.type === 'group' ? -1 : b.type === 'group' ? 1 : 0));
+    for (const c of sorted) {
+      const colorInfo = c.color && CANVAS_COLORS[c.color] ? CANVAS_COLORS[c.color] : null;
+      ctx.fillStyle = c.type === 'group' ? 'rgba(255,255,255,0.03)' : bgSurface;
+      ctx.strokeStyle = colorInfo ? colorInfo.border : borderCol;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(c.x, c.y, c.w, c.h, 8);
+      ctx.fill();
+      ctx.stroke();
+
+      const label = c.type === 'group'
+        ? (c.label || 'Group')
+        : c.type === 'note' || c.type === 'file'
+        ? (notes.find((n) => n.id === c.noteId)?.title || c.file || 'Note')
+        : c.type === 'link'
+        ? (c.url || 'Link')
+        : (c.content || '');
+      ctx.fillStyle = c.type === 'group' ? textMuted : textCol;
+      ctx.font = '13px sans-serif';
+      ctx.fillText(label.slice(0, 60), c.x + 12, c.y + 24, Math.max(40, c.w - 24));
+    }
+
+    canvas.toBlob((blob) => {
+      if (blob) downloadBlob(blob, 'flint-canvas.png');
+    }, 'image/png');
   };
 
   // JSON Canvas 1.0 Spec Import & Export
@@ -2021,6 +2095,9 @@ export function CanvasView() {
 
           <button onClick={exportToCanvasFile} title="Export .canvas file" style={dockIconBtnStyle}>
             <Download size={17} />
+          </button>
+          <button onClick={exportCanvasPng} title="Export PNG" style={dockIconBtnStyle}>
+            <ImageDown size={17} />
           </button>
         </div>
       )}
