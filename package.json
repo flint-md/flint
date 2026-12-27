@@ -20,7 +20,7 @@
     "@tiptap/starter-kit": "^3.35.3",
     "@tiptap/suggestion": "^3.35.3",
     "clsx": "2.1.1",
-    "i18next": "^26.3.6",
+    "i18next": "^27.2.16",
     "lucide-react": "^1.96.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
