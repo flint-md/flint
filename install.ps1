@@ -28,11 +28,8 @@ $BuildDir = Join-Path $FlintHome ".build"
 
 function Show-Banner {
   Write-Host ""
-  Write-Host "  =====================================" -ForegroundColor Cyan
-  Write-Host "             F L I N T                 " -ForegroundColor Cyan
-  Write-Host "       Local Knowledge Base & AI       " -ForegroundColor DarkGray
-  Write-Host "  =====================================" -ForegroundColor Cyan
-  Write-Host "  Desktop Installer v2.1.2" -ForegroundColor Gray
+  Write-Host "Flint Desktop Installer v2.1.2" -ForegroundColor Cyan
+  Write-Host "Local Knowledge Base & AI" -ForegroundColor DarkGray
   Write-Host ""
 }
 
@@ -542,9 +539,7 @@ if (-not ($env:PATH.Split(";") -contains $FlintBin)) {
 Remove-Item -Recurse -Force -LiteralPath $BuildDir -ErrorAction SilentlyContinue
 
 Write-Host ""
-Write-Host "============================================================" -ForegroundColor Green
-Write-Host "  Flint Installed Successfully!" -ForegroundColor Green
-Write-Host "============================================================" -ForegroundColor Green
+Write-Host "Flint Installed Successfully!" -ForegroundColor Green
 Write-Host ""
 Write-Host "  Launch Flint:" -ForegroundColor White
 Write-Host "    - From Start Menu: Search for 'Flint'"

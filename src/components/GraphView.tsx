@@ -13,9 +13,12 @@ import {
   ChevronRight,
   Plus,
   Sparkles,
-  Maximize2
+  Maximize2,
+  ImageDown,
+  FileCode2
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { downloadBlob } from '../utils/export';
 
 type NodeKind = 'note' | 'tag' | 'unresolved';
 
@@ -882,6 +885,53 @@ export function GraphView() {
     setIsPhysicsRunning(physicsRef.current);
   };
 
+  const exportGraphPng = () => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    canvas.toBlob((blob) => {
+      if (blob) downloadBlob(blob, 'flint-graph.png');
+    }, 'image/png');
+  };
+
+  const exportGraphSvg = () => {
+    const nodes = nodesRef.current;
+    if (!nodes.length) return;
+    const css = getComputedStyle(document.body);
+    const bgBase = css.getPropertyValue('--bg-base').trim() || '#1e1e1e';
+    const textCol = css.getPropertyValue('--text-muted').trim() || '#808080';
+    const pad = 60;
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const n of nodes) {
+      if (n.x < minX) minX = n.x;
+      if (n.x > maxX) maxX = n.x;
+      if (n.y < minY) minY = n.y;
+      if (n.y > maxY) maxY = n.y;
+    }
+    const vbX = minX - pad;
+    const vbY = minY - pad;
+    const vbW = Math.max(200, maxX - minX + pad * 2);
+    const vbH = Math.max(200, maxY - minY + pad * 2);
+    const nodeMap = new Map(nodes.map((n) => [n.id, n]));
+    const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+    const lines = edgesRef.current.map((e) => {
+      const a = nodeMap.get(e.from);
+      const b = nodeMap.get(e.to);
+      if (!a || !b) return '';
+      return `<line x1="${a.x.toFixed(1)}" y1="${a.y.toFixed(1)}" x2="${b.x.toFixed(1)}" y2="${b.y.toFixed(1)}" stroke="rgba(170,180,196,0.45)" stroke-width="${(0.9 * settings.linkThickness).toFixed(2)}" />`;
+    }).join('');
+
+    const circles = nodes.map((n) => {
+      const r = (n.kind === 'tag' ? 3.5 : 4.2 + Math.min(6, Math.sqrt(n.conns) * 1.45)) * settings.nodeSize;
+      const fill = n.kind === 'tag' ? '#44cf6e' : n.kind === 'unresolved' ? textCol : '#d0d6e0';
+      return `<circle cx="${n.x.toFixed(1)}" cy="${n.y.toFixed(1)}" r="${r.toFixed(1)}" fill="${fill}" />` +
+        `<text x="${n.x.toFixed(1)}" y="${(n.y + r + 14).toFixed(1)}" fill="${textCol}" font-size="11" font-family="sans-serif" text-anchor="middle">${esc(n.title)}</text>`;
+    }).join('');
+
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vbX.toFixed(1)} ${vbY.toFixed(1)} ${vbW.toFixed(1)} ${vbH.toFixed(1)}" width="${Math.round(vbW)}" height="${Math.round(vbH)}"><rect x="${vbX.toFixed(1)}" y="${vbY.toFixed(1)}" width="${vbW.toFixed(1)}" height="${vbH.toFixed(1)}" fill="${bgBase}" />${lines}${circles}</svg>`;
+    downloadBlob(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }), 'flint-graph.svg');
+  };
+
   const addColorGroup = () => {
     const nextColor = DEFAULT_GROUP_COLORS[settings.colorGroups.length % DEFAULT_GROUP_COLORS.length];
     setSettings((prev) => ({
@@ -1426,6 +1476,13 @@ export function GraphView() {
           style={{ ...miniBtnStyle, color: isPhysicsRunning ? 'var(--text-secondary)' : 'var(--accent)' }}
         >
           {isPhysicsRunning ? <Pause size={14} /> : <Play size={14} />}
+        </button>
+        <div style={{ width: 1, height: 16, background: 'var(--border)', margin: '0 2px' }} />
+        <button onClick={exportGraphPng} title="Export PNG" style={miniBtnStyle}>
+          <ImageDown size={14} />
+        </button>
+        <button onClick={exportGraphSvg} title="Export SVG" style={miniBtnStyle}>
+          <FileCode2 size={14} />
         </button>
       </div>
     </div>

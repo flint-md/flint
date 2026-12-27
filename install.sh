@@ -128,7 +128,7 @@ choose_install_channel() {
   fi
   if [ -r /dev/tty ]; then
     say "  Select installation source:"
-    say "    ${CYAN}1)${NC} Latest Release ${DIM}(Recommended — prebuilt binary, fast)${NC}"
+    say "    ${CYAN}1)${NC} Latest Release ${DIM}(Recommended - prebuilt binary, fast)${NC}"
     say "    ${CYAN}2)${NC} main branch    ${DIM}(Rolling main prebuilt binary, fallback to source)${NC}"
     local choice=""
     read -r -p "  Choice [1/2, default 1]: " choice </dev/tty || choice="1"
@@ -520,9 +520,7 @@ main() {
   fi
 
   say ""
-  say "============================================================"
-  say "${GREEN}  Flint Installed Successfully!${NC}"
-  say "============================================================"
+  say "${GREEN}Flint Installed Successfully!${NC}"
   say ""
   say "  Launch Flint:"
   say "    - From app launcher: Search for 'Flint'"

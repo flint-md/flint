@@ -584,7 +584,7 @@ export function AIChat() {
         </div>
       </div>
 
-      {/* Input area — ALWAYS enabled */}
+      {/* Input area - ALWAYS enabled */}
       <div style={{ padding: '10px 14px', borderTop: '1px solid #1a1a1a', flexShrink: 0, background: '#060606' }}>
         <div style={{ display: 'flex', gap: 6, alignItems: 'flex-end' }}>
           <textarea

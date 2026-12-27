@@ -9,10 +9,7 @@ $ErrorActionPreference = "Stop"
 $FlintHome = if ($env:FLINT_HOME) { $env:FLINT_HOME } else { Join-Path $env:USERPROFILE ".flint" }
 
 Write-Host ""
-Write-Host "  =====================================" -ForegroundColor Red
-Write-Host "             F L I N T                 " -ForegroundColor Red
-Write-Host "     Desktop Uninstaller v2.1.0        " -ForegroundColor DarkGray
-Write-Host "  =====================================" -ForegroundColor Red
+Write-Host "Flint Desktop Uninstaller v2.1.0" -ForegroundColor Red
 Write-Host ""
 
 

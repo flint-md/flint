@@ -14,11 +14,8 @@ $InstallerUrl = "https://raw.githubusercontent.com/$RepoOwner/$RepoName/$RepoBra
 $FlintHome = if ($env:FLINT_HOME) { $env:FLINT_HOME } else { Join-Path $env:USERPROFILE ".flint" }
 
 Write-Host ""
-Write-Host "  =====================================" -ForegroundColor Cyan
-Write-Host "             F L I N T                 " -ForegroundColor Cyan
-Write-Host "       Local Knowledge Base & AI       " -ForegroundColor DarkGray
-Write-Host "  =====================================" -ForegroundColor Cyan
-Write-Host "  Flint Desktop Updater v2.1.0" -ForegroundColor Gray
+Write-Host "Flint Desktop Updater v2.1.0" -ForegroundColor Cyan
+Write-Host "Local Knowledge Base & AI" -ForegroundColor DarkGray
 Write-Host ""
 
 
@@ -63,9 +60,7 @@ if ((Test-Path (Join-Path $ScriptDir "install.ps1")) -and (Test-Path (Join-Path 
 
 Write-Host "[3/3] Finalizing update" -ForegroundColor Cyan
 Write-Host ""
-Write-Host "============================================================" -ForegroundColor Green
-Write-Host "  Flint Has Been Updated Successfully!" -ForegroundColor Green
-Write-Host "============================================================" -ForegroundColor Green
+Write-Host "Flint Has Been Updated Successfully!" -ForegroundColor Green
 Write-Host ""
 $VersionFile = Join-Path $FlintHome ".version"
 Write-Host "  Run Flint:" -ForegroundColor White
