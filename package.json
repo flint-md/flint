@@ -20,11 +20,11 @@
     "@tiptap/starter-kit": "^3.35.3",
     "@tiptap/suggestion": "^3.35.3",
     "clsx": "2.1.1",
-    "i18next": "^26.3.6",
+    "i18next": "^27.2.17",
     "lucide-react": "^1.96.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "react-i18next": "^17.0.9",
+    "react-i18next": "^18.0.5",
     "react-markdown": "^10.1.0",
     "rehype-highlight": "^7.0.2",
     "remark-gfm": "^4.0.1",
@@ -33,15 +33,15 @@
     "tiptap-markdown": "^0.9.0"
   },
   "devDependencies": {
-    "@tailwindcss/vite": "4.3.5",
+    "@tailwindcss/vite": "^4.3.5",
     "@tauri-apps/cli": "^2.13.1",
-    "@types/node": "22.19.17",
+    "@types/node": "^26.6.12",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
-    "@vitejs/plugin-react": "5.1.1",
+    "@vitejs/plugin-react": "^6.4.0",
     "tailwindcss": "4.3.5",
-    "typescript": "5.9.3",
-    "vite": "^7.3.2",
-    "vite-plugin-singlefile": "2.3.4"
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vite-plugin-singlefile": "^2.3.4"
   }
 }
