@@ -232,13 +232,11 @@ html, body, #root {
 .flint-editor {
   width: 100%; height: 100%;
   background:
-    linear-gradient(90deg, transparent 70px, var(--editor-guide) 70px, var(--editor-guide) 71px, transparent 71px),
-    repeating-linear-gradient(to bottom, transparent 0, transparent calc(1.75em - 1px), var(--editor-rule) calc(1.75em - 1px), var(--editor-rule) 1.75em),
-    linear-gradient(180deg, rgba(255,255,255,0.015), rgba(0,0,0,0.03)),
+    linear-gradient(180deg, rgba(255,255,255,0.015), transparent 240px),
     var(--bg-base);
   color: var(--text);
   border: none; outline: none; resize: none;
-  padding: 32px 48px 32px 88px;
+  padding: 32px 48px;
   font-size: 15px; line-height: 1.75;
   font-family: 'JetBrains Mono', 'Fira Code', 'SF Mono', 'Cascadia Code', monospace;
   tab-size: 2; caret-color: var(--accent-hover);
