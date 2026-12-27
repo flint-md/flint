@@ -189,7 +189,7 @@ const DEMO_NOTES: Note[] = [
     id: 'n1', title: 'Welcome to Flint', folderId: null, pinned: true,
     content: `# Welcome to Flint
 
-Flint is your **secure, local knowledge base** — all data stays on your device.
+Flint is your **secure, local knowledge base** - all data stays on your device.
 
 ## Getting Started
 
@@ -210,11 +210,11 @@ Flint is your **secure, local knowledge base** — all data stays on your device
 
 ## Explore
 
-- [[Markdown Basics]] — Formatting guide
-- [[Project Ideas]] — Brainstorming notes
-- [[Daily Notes]] — Journal template
-- [[Reading List]] — Books & articles
-- [[Architecture Notes]] — Software design
+- [[Markdown Basics]] - Formatting guide
+- [[Project Ideas]] - Brainstorming notes
+- [[Daily Notes]] - Journal template
+- [[Reading List]] - Books & articles
+- [[Architecture Notes]] - Software design
 
 > "The only way to do great work is to love what you do."`,
     createdAt: Date.now() - 86400000 * 5, updatedAt: Date.now() - 3600000,
@@ -278,9 +278,9 @@ A collection of project ideas and brainstorming notes.
 
 ## Connections
 
-- [[Welcome to Flint]] — The tool itself
-- [[Daily Notes]] — Track progress daily
-- [[Architecture Notes]] — Design patterns
+- [[Welcome to Flint]] - The tool itself
+- [[Daily Notes]] - Track progress daily
+- [[Architecture Notes]] - Design patterns
 
 ## Priority Matrix
 
@@ -319,7 +319,7 @@ A journaling template for daily reflections.
 ## Recent Entries
 
 ### Today
-Worked on Flint — improving the graph view.
+Worked on Flint - improving the graph view.
 Connected notes: [[Welcome to Flint]] and [[Markdown Basics]].
 
 ### Yesterday
@@ -389,9 +389,9 @@ Notes on software architecture and design patterns.
 
 ## Links
 
-- [[Project Ideas]] — Implementation ideas
-- [[Markdown Basics]] — Documentation format
-- [[Reading List]] — Books on architecture
+- [[Project Ideas]] - Implementation ideas
+- [[Markdown Basics]] - Documentation format
+- [[Reading List]] - Books on architecture
 
 #architecture #design #patterns`,
     createdAt: Date.now() - 86400000 * 1.5, updatedAt: Date.now() - 20000000,

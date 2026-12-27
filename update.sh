@@ -83,9 +83,7 @@ fi
 
 echo -e "${CYAN}[3/3] Finalizing update${NC}"
 echo ""
-echo "============================================================"
-echo -e "${GREEN}  Flint Has Been Updated Successfully!${NC}"
-echo "============================================================"
+echo -e "${GREEN}Flint Has Been Updated Successfully!${NC}"
 echo ""
   echo "  Run Flint:"
   echo "    $FLINT_HOME/bin/flint"

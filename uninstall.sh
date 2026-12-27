@@ -106,7 +106,5 @@ else
 fi
 
 echo ""
-echo "============================================================"
-echo -e "${GREEN}  Flint Has Been Uninstalled Successfully.${NC}"
-echo "============================================================"
+echo -e "${GREEN}Flint Has Been Uninstalled Successfully.${NC}"
 echo ""

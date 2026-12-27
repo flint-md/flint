@@ -78,7 +78,7 @@ export function Preview({ noteId }: { noteId: string }) {
     // Wrap in table
     md = md.replace(/((<tr>.*<\/tr>\n?)+)/g, '<table>$1</table>');
 
-    // Paragraphs — wrap loose text
+    // Paragraphs - wrap loose text
     md = md.replace(/^(?!<[a-z]|$)(.+)$/gm, '<p>$1</p>');
 
     // Merge consecutive blockquotes
