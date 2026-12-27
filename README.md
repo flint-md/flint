@@ -76,38 +76,6 @@ Flint embeds AI directly into your vault workflow rather than bolting it on as a
 - Node sizing weighted by connection count
 - Live search, depth filtering, drag, zoom, pan, and curved connection edges
 
----
-
-## Architecture
-
-Flint separates a responsive React/TypeScript workspace from a fast native Rust core via Tauri v2 IPC:
-
-```mermaid
-flowchart LR
-  UI["React 19 + TypeScript UI<br/>(TipTap Editor · Infinite Canvas · Graph · AI Chat)"]
-  IPC["Tauri v2 IPC Bridge"]
-  FS["Native FS Core<br/>(fs_commands.rs)"]
-  AI["Native Rust AI Engine<br/>(ai.rs)"]
-  Vault[("Local Vault<br/>Markdown & Assets")]
-  Providers["AI Providers<br/>(Ollama · OpenAI · Gemini · Compatible APIs)"]
-
-  UI <--> IPC
-  IPC <--> FS
-  IPC <--> AI
-  FS <--> Vault
-  AI <--> Vault
-  AI <--> Providers
-```
-
-| Layer | Technology |
-| :--- | :--- |
-| **Desktop Runtime** | Tauri v2 (Rust) |
-| **Frontend** | React 19, TypeScript, Vite, Tailwind CSS v4 |
-| **Editor** | TipTap 3, `tiptap-markdown`, `react-markdown`, `remark-gfm` |
-| **AI & Vault Core** | Native Rust (`src-tauri/src/ai.rs`, `src-tauri/src/fs_commands.rs`) |
-
----
-
 ## Install
 
 ### Linux & macOS
@@ -146,7 +114,33 @@ The installer checks for official prebuilt desktop binaries (`.AppImage` / `.exe
 
 </details>
 
----
+## Architecture
+
+Flint separates a responsive React/TypeScript workspace from a fast native Rust core via Tauri v2 IPC:
+
+```mermaid
+flowchart LR
+  UI["React 19 + TypeScript UI<br/>(TipTap Editor · Infinite Canvas · Graph · AI Chat)"]
+  IPC["Tauri v2 IPC Bridge"]
+  FS["Native FS Core<br/>(fs_commands.rs)"]
+  AI["Native Rust AI Engine<br/>(ai.rs)"]
+  Vault[("Local Vault<br/>Markdown & Assets")]
+  Providers["AI Providers<br/>(Ollama · OpenAI · Gemini · Compatible APIs)"]
+
+  UI <--> IPC
+  IPC <--> FS
+  IPC <--> AI
+  FS <--> Vault
+  AI <--> Vault
+  AI <--> Providers
+```
+
+| Layer | Technology |
+| :--- | :--- |
+| **Desktop Runtime** | Tauri v2 (Rust) |
+| **Frontend** | React 19, TypeScript, Vite, Tailwind CSS v4 |
+| **Editor** | TipTap 3, `tiptap-markdown`, `react-markdown`, `remark-gfm` |
+| **AI & Vault Core** | Native Rust (`src-tauri/src/ai.rs`, `src-tauri/src/fs_commands.rs`) |
 
 ## Development
 
@@ -170,8 +164,6 @@ npm run tauri:build
 
 For full build details, see [Install.md](Install.md).
 
----
-
 ## Roadmap
 
 ### Shipped
@@ -189,16 +181,12 @@ For full build details, see [Install.md](Install.md).
 - [ ] Streaming tool-call previews with diff/approval UX before applying note edits
 - [ ] Task and workflow automation across vault folders
 
----
-
 ## Contributing
 
 Flint is under active development and open to contributors. Issues and pull requests are especially welcome for AI agent tools, desktop packaging, canvas workflows, vault reliability, and accessibility.
 
 - Read [CONTRIBUTING.md](CONTRIBUTING.md) to get started
 - Licensed under the [MIT License](LICENSE)
-
----
 
 ## Star History
 
