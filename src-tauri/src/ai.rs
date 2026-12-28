@@ -718,24 +718,24 @@ pub async fn ai_chat(
     );
     let edit_request = is_note_edit_request(&request.query);
 
-    if provider == "ollama" && model.is_empty() {
-        let text = if edit_request {
-            "I can suggest note changes, but Ollama is not configured.".to_string()
+    let mut resolved_model = model.to_string();
+    if provider == "ollama" && resolved_model.is_empty() {
+        let tags = call_ollama_tags(&ollama_url).await.unwrap_or_default();
+        if let Some(first) = tags.into_iter().next() {
+            resolved_model = first;
         } else {
-            concise_note_reply(
-                &request.notes,
-                &request.query,
-                request.active_note_id.as_deref(),
-                &memory,
-            )
-        };
-        return Ok(ChatResponse {
-            content: text,
-            used_ollama: false,
-            actions: None,
-            error: None,
-        });
+            return Ok(ChatResponse {
+                content: String::new(),
+                used_ollama: false,
+                actions: None,
+                error: Some(format!(
+                    "Cannot connect to Ollama at {} or no models are installed. Run `ollama serve` and pull a model (e.g. `ollama pull llama3.2`).",
+                    ollama_url
+                )),
+            });
+        }
     }
+    let model = resolved_model.as_str();
 
     let active_title = request
         .active_note_id
