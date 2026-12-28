@@ -28,7 +28,7 @@ $BuildDir = Join-Path $FlintHome ".build"
 
 function Show-Banner {
   Write-Host ""
-  Write-Host "Flint Desktop Installer v2.1.2" -ForegroundColor Cyan
+  Write-Host "Flint Desktop Installer v2.2.0" -ForegroundColor Cyan
   Write-Host "Local Knowledge Base & AI" -ForegroundColor DarkGray
   Write-Host ""
 }
