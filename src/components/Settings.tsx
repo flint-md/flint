@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { useStore } from '../store';
 import { FlintLogo } from './FlintLogo';
 import { X, Type, Save, AlignLeft, Hash, WrapText, CheckSquare, Download, Upload, Trash2, Brain, Wifi, WifiOff, RefreshCw, Globe, FolderOpen, FolderPlus } from 'lucide-react';
-import { fetchOllamaModels, checkOllamaStatus, checkAgentStatus } from '../services/ollama';
+import { PROVIDER_PRESETS, testProviderConnection } from '../services/ollama';
 import {
   isFileSystemSupported,
   pickVaultDirectory,
@@ -10,7 +10,7 @@ import {
   requestPermission,
   storeHandle,
 } from '../services/filesystem';
-import type { Note, Folder, FlintSettings } from '../types';
+import type { Note, Folder, FlintSettings, AIProvider } from '../types';
 import { useTranslation } from 'react-i18next';
 
 export function SettingsPanel() {
@@ -22,13 +22,13 @@ export function SettingsPanel() {
   };
   const [tab, setTab] = useState<'editor' | 'ai' | 'vault'>('editor');
   const [models, setModels] = useState<string[]>([]);
-  const [ollamaStatus, setOllamaStatus] = useState<'checking' | 'connected' | 'disconnected'>('checking');
-  const [agentUp, setAgentUp] = useState(false);
+  const [connectionStatus, setConnectionStatus] = useState<'checking' | 'connected' | 'disconnected'>('checking');
+  const [connectionError, setConnectionError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  
-  const isCredentialProvider = state.aiSettings.provider === 'openai' || state.aiSettings.provider === 'gemini' || state.aiSettings.provider === 'openai-compatible';
-  const isApiProvider = isCredentialProvider;
-  const isOpenAICompatible = state.aiSettings.provider === 'openai-compatible';
+
+  const preset = PROVIDER_PRESETS[state.aiSettings.provider] || PROVIDER_PRESETS.ollama;
+  const isApiProvider = preset.requiresKey;
+  const showBaseUrl = preset.needsBaseUrl || state.aiSettings.provider === 'openrouter' || state.aiSettings.provider === 'nvidia-nim' || state.aiSettings.provider === 'openai';
 
 
 
@@ -43,31 +43,23 @@ export function SettingsPanel() {
     document.body.dataset.theme = settings.theme;
   }, [settings.theme]);
 
-  // Check Ollama connection and auto-select model
+  // Check provider connection and fetch available models
   useEffect(() => {
+    let cancelled = false;
     const check = async () => {
-      const aUp = await checkAgentStatus();
-      setAgentUp(aUp);
-      if (state.aiSettings.provider === 'ollama') {
-        const status = await checkOllamaStatus(state.aiSettings.ollamaUrl);
-        setOllamaStatus(status);
-        if (status === 'connected') {
-          const fetchedModels = await fetchOllamaModels(state.aiSettings.ollamaUrl);
-          setModels(fetchedModels);
-          // Auto-select first model if none selected
-          if (fetchedModels.length > 0 && !state.aiSettings.model) {
-            dispatch({ type: 'UPDATE_AI_SETTINGS', payload: { model: fetchedModels[0] } });
-          }
-        } else {
-          setModels([]);
-        }
-      } else {
-        setOllamaStatus('disconnected');
-        setModels([]);
+      setConnectionStatus('checking');
+      const res = await testProviderConnection(state.aiSettings);
+      if (cancelled) return;
+      setModels(res.models);
+      setConnectionStatus(res.connected ? 'connected' : 'disconnected');
+      setConnectionError(res.error || null);
+      if (res.connected && res.models.length > 0 && (!state.aiSettings.model || !res.models.includes(state.aiSettings.model))) {
+        dispatch({ type: 'UPDATE_AI_SETTINGS', payload: { model: res.models[0] } });
       }
     };
     check();
-  }, [state.aiSettings.ollamaUrl, state.aiSettings.model, state.aiSettings.provider, dispatch]);
+    return () => { cancelled = true; };
+  }, [state.aiSettings.provider, state.aiSettings.ollamaUrl, state.aiSettings.apiKey, state.aiSettings.apiBaseUrl, dispatch]);
 
   const close = () => dispatch({ type: 'TOGGLE_SETTINGS' });
 
@@ -111,24 +103,17 @@ export function SettingsPanel() {
 
   const refreshModels = async () => {
     setRefreshing(true);
+    setConnectionStatus('checking');
     try {
-      const aUp = await checkAgentStatus();
-      setAgentUp(aUp);
-      if (state.aiSettings.provider === 'ollama') {
-        const status = await checkOllamaStatus(state.aiSettings.ollamaUrl);
-        setOllamaStatus(status);
-        if (status === 'connected') {
-          const fetchedModels = await fetchOllamaModels(state.aiSettings.ollamaUrl);
-          setModels(fetchedModels);
-          if (fetchedModels.length > 0 && !state.aiSettings.model) {
-            dispatch({ type: 'UPDATE_AI_SETTINGS', payload: { model: fetchedModels[0] } });
-          }
-        }
-      } else {
-        setModels([]);
+      const res = await testProviderConnection(state.aiSettings);
+      setModels(res.models);
+      setConnectionStatus(res.connected ? 'connected' : 'disconnected');
+      setConnectionError(res.error || null);
+      if (res.connected && res.models.length > 0 && (!state.aiSettings.model || !res.models.includes(state.aiSettings.model))) {
+        dispatch({ type: 'UPDATE_AI_SETTINGS', payload: { model: res.models[0] } });
       }
     } catch {
-      setOllamaStatus('disconnected');
+      setConnectionStatus('disconnected');
     }
     setRefreshing(false);
   };
@@ -393,45 +378,43 @@ export function SettingsPanel() {
                 <div className="flex items-center justify-between" style={{ marginBottom: 8 }}>
                   <div className="flex items-center gap-2">
                     <Brain size={16} style={{ color: 'var(--text-muted)' }} />
-                    <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)' }}>{t('settings.aiAgent')}</span>
+                    <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)' }}>{preset.label}</span>
                   </div>
                   <div className="flex items-center gap-2">
-                    <div className="flex items-center gap-1" style={{ fontSize: 10, color: agentUp ? '#5a5' : 'var(--text-muted)' }}>
-                      {agentUp ? <Wifi size={10} /> : <WifiOff size={10} />}
-                      {agentUp ? t('settings.agentRunning') : t('settings.agentDown')}
+                    <div className="flex items-center gap-1" style={{ fontSize: 10, color: connectionStatus === 'connected' ? '#5a5' : 'var(--text-muted)' }}>
+                      {connectionStatus === 'connected' ? <Wifi size={10} /> : <WifiOff size={10} />}
+                      {connectionStatus === 'connected' ? 'Connected' : connectionStatus === 'checking' ? 'Checking' : 'Disconnected'}
                     </div>
                     <button onClick={checkConnection} style={{ padding: '5px 8px', background: 'var(--bg-elevated)', border: '1px solid var(--border)', borderRadius: 5, color: 'var(--text-secondary)', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6, fontSize: 10 }}>
                       <RefreshCw size={12} className={refreshing ? 'animate-spin' : ''} />
-                      {refreshing ? 'Checking' : 'Check connection'}
+                      {refreshing ? 'Checking' : 'Refresh'}
                     </button>
                   </div>
                 </div>
                 <div style={{ fontSize: 11, color: 'var(--text-secondary)', lineHeight: 1.6 }}>
-                  {!agentUp
-                    ? t('settings.agentOffline')
-                    : state.aiSettings.provider === 'ollama' && ollamaStatus === 'connected'
-                    ? t('settings.agentRunningOllama', { 
-                        count: models.length, 
-                        models: models.slice(0, 3).join(', ') 
-                      }) + (models.length > 3 ? '...' : '')
-                    : state.aiSettings.provider === 'ollama' && ollamaStatus === 'disconnected'
-                    ? t('settings.agentRunningButOllamaDown')
-                    : state.aiSettings.provider === 'ollama'
-                    ? t('settings.checking')
-                    : t('settings.agentRunningApi')}
+                  {connectionStatus === 'connected'
+                    ? `Connected to ${preset.label}. ${models.length} model${models.length === 1 ? '' : 's'} available.`
+                    : connectionError || `Not connected to ${preset.label}.`}
                 </div>
               </div>
 
               <SettingRow icon={<Brain size={14} />} label={t('ai.provider')}>
                 <select value={state.aiSettings.provider}
-                  onChange={e => dispatch({
-                    type: 'UPDATE_AI_SETTINGS',
-                    payload: {
-                      provider: e.target.value as 'ollama',
-                    },
-                  })}
+                  onChange={e => {
+                    const next = e.target.value as AIProvider;
+                    dispatch({
+                      type: 'UPDATE_AI_SETTINGS',
+                      payload: {
+                        provider: next,
+                        apiBaseUrl: PROVIDER_PRESETS[next].defaultBaseUrl,
+                        model: '',
+                      },
+                    });
+                  }}
                   style={{ flex: 1, background: 'var(--bg-deep)', border: '1px solid var(--border)', borderRadius: 4, padding: '5px 8px', color: 'var(--text)', fontSize: 12, outline: 'none' }}>
-                  <option value="ollama">{t('common.ollamaLocal')}</option>
+                  {(Object.keys(PROVIDER_PRESETS) as AIProvider[]).map(key => (
+                    <option key={key} value={key}>{PROVIDER_PRESETS[key].label}</option>
+                  ))}
                 </select>
               </SettingRow>
 
@@ -457,35 +440,43 @@ export function SettingsPanel() {
                     value={state.aiSettings.apiKey}
                     aria-label={t('settings.apiKey')}
                     onChange={e => dispatch({ type: 'UPDATE_AI_SETTINGS', payload: { apiKey: e.target.value } })}
-                    placeholder={state.aiSettings.provider === 'openai' ? 'sk-...' : state.aiSettings.provider === 'gemini' ? 'AIza...' : 'Paste provider key'}
+                    placeholder={state.aiSettings.provider === 'openai' ? 'sk-...' : state.aiSettings.provider === 'gemini' ? 'AIza...' : state.aiSettings.provider === 'openrouter' ? 'sk-or-...' : state.aiSettings.provider === 'nvidia-nim' ? 'nvapi-...' : 'Paste provider key'}
                     style={{ flex: 1, background: 'var(--bg-deep)', border: '1px solid var(--border)', borderRadius: 4, padding: '5px 8px', color: 'var(--text)', fontSize: 12, outline: 'none' }} />
                 </SettingRow>
               )}
 
-              {isOpenAICompatible && (
+              {showBaseUrl && (
                 <SettingRow icon={<Globe size={14} />} label={t('settings.apiBaseUrl')}>
                   <label htmlFor="api-base-url" className="sr-only">{t('settings.apiBaseUrlHelp')}</label>
                   <input 
                     id="api-base-url"
                     type="text" 
-                    value={state.aiSettings.apiBaseUrl}
+                    value={state.aiSettings.apiBaseUrl || preset.defaultBaseUrl}
                     aria-label={t('settings.apiBaseUrl')}
                     onChange={e => dispatch({ type: 'UPDATE_AI_SETTINGS', payload: { apiBaseUrl: e.target.value } })}
-                    placeholder="https://api.provider.com/v1"
+                    placeholder={preset.defaultBaseUrl || 'https://api.provider.com/v1'}
                     style={{ flex: 1, background: 'var(--bg-deep)', border: '1px solid var(--border)', borderRadius: 4, padding: '5px 8px', color: 'var(--text)', fontSize: 12, outline: 'none' }} />
                 </SettingRow>
               )}
 
 
-              <SettingRow icon={<Brain size={14} />} label={t('settings.model')}>
+              <SettingRow icon={<Brain size={14} />} label={t('settings.model')} value={models.length ? `${models.length}` : undefined}>
                 <div className="flex items-center gap-2" style={{ flex: 1 }}>
-                  <select value={state.aiSettings.model}
-                    onChange={e => dispatch({ type: 'UPDATE_AI_SETTINGS', payload: { model: e.target.value } })}
-                    style={{ flex: 1, background: 'var(--bg-deep)', border: '1px solid var(--border)', borderRadius: 4, padding: '5px 8px', color: 'var(--text)', fontSize: 12, outline: 'none' }}>
-                    {models.length === 0
-                      ? <option value="">{t('common.noModelsFound')}</option>
-                      : models.map(m => <option key={m} value={m}>{m}</option>)}
-                  </select>
+                  {models.length > 0 ? (
+                    <select value={state.aiSettings.model}
+                      onChange={e => dispatch({ type: 'UPDATE_AI_SETTINGS', payload: { model: e.target.value } })}
+                      style={{ flex: 1, background: 'var(--bg-deep)', border: '1px solid var(--border)', borderRadius: 4, padding: '5px 8px', color: 'var(--text)', fontSize: 12, outline: 'none' }}>
+                      {models.map(m => <option key={m} value={m}>{m}</option>)}
+                    </select>
+                  ) : (
+                    <input
+                      type="text"
+                      value={state.aiSettings.model}
+                      onChange={e => dispatch({ type: 'UPDATE_AI_SETTINGS', payload: { model: e.target.value } })}
+                      placeholder={t('common.noModelsFound')}
+                      style={{ flex: 1, background: 'var(--bg-deep)', border: '1px solid var(--border)', borderRadius: 4, padding: '5px 8px', color: 'var(--text)', fontSize: 12, outline: 'none' }}
+                    />
+                  )}
                 </div>
               </SettingRow>
 
