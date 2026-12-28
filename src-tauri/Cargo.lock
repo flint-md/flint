@@ -775,7 +775,7 @@ dependencies = [
 
 [[package]]
 name = "flint"
-version = "2.1.2"
+version = "2.2.0"
 dependencies = [
  "futures-util",
  "reqwest 0.12.28",
