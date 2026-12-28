@@ -2,7 +2,7 @@ import { createContext, useContext, useReducer, useEffect, useRef, useCallback, 
 import type { Note, Folder, Vault, AppState, ChatMessage, AISettings, VaultWorkspace, CanvasCard, CanvasConnection, FlintSettings } from './types';
 
 const STORAGE_KEY = 'flint-data';
-const SUPPORTED_AI_PROVIDERS = ['ollama', 'openai', 'gemini', 'openai-compatible'] as const;
+const SUPPORTED_AI_PROVIDERS = ['ollama', 'openrouter', 'nvidia-nim', 'openai', 'gemini', 'openai-compatible'] as const;
 
 const DEFAULT_AI_SETTINGS: AISettings = {
   provider: 'ollama',
