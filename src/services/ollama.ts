@@ -1,6 +1,7 @@
-import type { Note, AIAction, AISettings, AIProvider } from '../types';
+import type { Note, AIAction, AISettings, AIProvider, ChatCitation } from '../types';
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { isTauri } from './platform';
+import { filterNotesByScope, retrieveRagContext } from './rag';
 
 const DEFAULT_OLLAMA = 'http://127.0.0.1:11434';
 
@@ -260,11 +261,27 @@ export async function askFlintAI(
   settings: AISettings,
   chatHistory: { role: string; content: string }[],
   onChunk: (chunk: string) => void,
-  onDone: (fullContent: string, webResults?: string, usedOllama?: boolean, actions?: AIAction[]) => void,
+  onDone: (fullContent: string, webResults?: string, usedOllama?: boolean, actions?: AIAction[], citations?: ChatCitation[]) => void,
   onError: (err: string) => void,
 ): Promise<void> {
 
-  const notesData = notes.map(n => ({
+  const scopedNotes = filterNotesByScope(
+    notes,
+    settings.contextScope || 'all',
+    activeNoteId,
+    openNoteIds,
+    settings.selectedContextNoteIds || [],
+  );
+
+  const rag = retrieveRagContext(
+    scopedNotes,
+    userQuery,
+    activeNoteId,
+    openNoteIds,
+    settings.maxContextNotes,
+  );
+
+  const notesData = scopedNotes.map(n => ({
     id: n.id,
     title: n.title,
     content: n.content,
@@ -322,7 +339,7 @@ export async function askFlintAI(
         fullContent = text;
         onChunk(text);
       }
-      onDone(text, undefined, res.usedOllama, res.actions);
+      onDone(text, undefined, res.usedOllama, res.actions, rag.citations);
       return;
     } catch (tauriErr) {
       const msg = tauriErr instanceof Error ? tauriErr.message : String(tauriErr);
@@ -346,8 +363,7 @@ export async function askFlintAI(
     }
 
     try {
-      const memoryLines = buildMemoryContext(notes, activeNoteId, userQuery, settings.maxContextNotes, openNoteIds);
-      const systemContent = `${settings.systemPrompt}\n\n${memoryLines}`;
+      const systemContent = `${settings.systemPrompt}\n\n${rag.contextText}`;
 
       const messages = [
         { role: 'system', content: systemContent },
@@ -399,7 +415,7 @@ export async function askFlintAI(
               onChunk(content);
             }
             if (data.done) {
-              onDone(fullContent, undefined, true);
+              onDone(fullContent, undefined, true, undefined, rag.citations);
               return;
             }
           } catch { /* skip partial JSON line */ }
@@ -407,7 +423,7 @@ export async function askFlintAI(
       }
 
       if (fullContent) {
-        onDone(fullContent, undefined, true);
+        onDone(fullContent, undefined, true, undefined, rag.citations);
         return;
       }
       throw new Error('Empty response from Ollama');
@@ -447,8 +463,7 @@ export async function askFlintAI(
     const endpoint = baseUrl.endsWith('/chat/completions') ? baseUrl : `${baseUrl}/chat/completions`;
 
     try {
-      const memoryLines = buildMemoryContext(notes, activeNoteId, userQuery, settings.maxContextNotes, openNoteIds);
-      const systemContent = `${settings.systemPrompt}\n\n${memoryLines}`;
+      const systemContent = `${settings.systemPrompt}\n\n${rag.contextText}`;
       const messages = [
         { role: 'system', content: systemContent },
         ...chatHistory.filter(h => h.content.trim()).slice(-8).map(h => ({ role: h.role, content: h.content })),
@@ -485,7 +500,7 @@ export async function askFlintAI(
         const text = json?.choices?.[0]?.message?.content || '';
         if (text) {
           onChunk(text);
-          onDone(text, undefined, true);
+          onDone(text, undefined, true, undefined, rag.citations);
           return;
         }
         onError('Empty response from provider.');
@@ -506,7 +521,7 @@ export async function askFlintAI(
           if (!trimmed.startsWith('data:')) continue;
           const payload = trimmed.slice(5).trim();
           if (payload === '[DONE]') {
-            onDone(fullContent, undefined, true);
+            onDone(fullContent, undefined, true, undefined, rag.citations);
             return;
           }
           try {
@@ -521,7 +536,7 @@ export async function askFlintAI(
       }
 
       if (fullContent) {
-        onDone(fullContent, undefined, true);
+        onDone(fullContent, undefined, true, undefined, rag.citations);
         return;
       }
       onError('Empty response from provider.');
@@ -545,8 +560,7 @@ export async function askFlintAI(
     }
 
     try {
-      const memoryLines = buildMemoryContext(notes, activeNoteId, userQuery, settings.maxContextNotes, openNoteIds);
-      const systemContent = `${settings.systemPrompt}\n\n${memoryLines}`;
+      const systemContent = `${settings.systemPrompt}\n\n${rag.contextText}`;
       const contents = [
         ...chatHistory.filter(h => h.content.trim()).slice(-8).map(h => ({
           role: h.role === 'assistant' ? 'model' : 'user',
@@ -585,7 +599,7 @@ export async function askFlintAI(
         return;
       }
       onChunk(text);
-      onDone(text, undefined, true);
+      onDone(text, undefined, true, undefined, rag.citations);
       return;
     } catch (err) {
       onError(`Gemini request failed: ${err instanceof Error ? err.message : String(err)}`);
