@@ -404,11 +404,63 @@ try_binary_install() {
 
   mkdir -p "$FLINT_BIN" "$FLINT_APP"
 
+download_with_progress() {
+  local url="$1"
+  local dest="$2"
+  local label="$3"
+  local total_bytes=0
+  total_bytes="$(curl -fsSIL "$url" 2>/dev/null | tr -d '\r' | awk 'tolower($1)=="content-length:" {val=$2} END{print val+0}')"
+  [ -z "$total_bytes" ] && total_bytes=0
+
+  curl -fsSL "$url" -o "$dest" 2>/dev/null &
+  local pid=$!
+  local width=30
+
+  while kill -0 "$pid" 2>/dev/null; do
+    local cur=0
+    if [ -f "$dest" ]; then
+      cur="$(wc -c < "$dest" 2>/dev/null | tr -d ' ')"
+      [ -z "$cur" ] && cur=0
+    fi
+    local mb=$((cur / 1048576))
+    local mb_dec=$(((cur % 1048576) * 10 / 1048576))
+    if [ "$total_bytes" -gt 0 ]; then
+      local pct=$((cur * 100 / total_bytes))
+      [ "$pct" -gt 100 ] && pct=100
+      local filled=$((pct * width / 100))
+      local empty=$((width - filled))
+      local bar_fill=""
+      local bar_empty=""
+      [ "$filled" -gt 0 ] && bar_fill="$(printf '%*s' "$filled" '' | tr ' ' '#')"
+      [ "$empty" -gt 0 ] && bar_empty="$(printf '%*s' "$empty" '' | tr ' ' '-')"
+      printf "\r      %s  [%s%s] %3d%%  %d.%d MiB" "$label" "$bar_fill" "$bar_empty" "$pct" "$mb" "$mb_dec"
+    else
+      printf "\r      %s  [downloading...]  %d.%d MiB" "$label" "$mb" "$mb_dec"
+    fi
+    sleep 0.12
+  done
+
+  wait "$pid"
+  local rc=$?
+  if [ "$rc" -eq 0 ] && [ -f "$dest" ]; then
+    local final_bytes
+    final_bytes="$(wc -c < "$dest" 2>/dev/null | tr -d ' ')"
+    local f_mb=$((final_bytes / 1048576))
+    local f_dec=$(((final_bytes % 1048576) * 10 / 1048576))
+    local full_bar
+    full_bar="$(printf '%*s' "$width" '' | tr ' ' '#')"
+    printf "\r      %s  [%s] 100%%  %d.%d MiB\n" "$label" "$full_bar" "$f_mb" "$f_dec"
+  else
+    printf "\n"
+  fi
+  return "$rc"
+}
+
   # 1) Prefer portable native binary when host has webkit2gtk-4.1 (avoids AppImage libgobject ABI issues)
   if [ -n "$tar_url" ] && has_host_webkit; then
     say "      Downloading portable Linux binary ($version_key)..."
     local tmp_tar="$FLINT_APP/flint-linux-x64.tar.gz.tmp"
-    if curl -fsSL "$tar_url" -o "$tmp_tar" 2>/dev/null; then
+    if download_with_progress "$tar_url" "$tmp_tar" "flint-linux-x64.tar.gz"; then
       tar -xzf "$tmp_tar" -C "$FLINT_APP"
       rm -f "$tmp_tar"
       chmod +x "$FLINT_APP/flint"
@@ -428,7 +480,7 @@ try_binary_install() {
   if [ -n "$appimage_url" ]; then
     say "      Downloading Linux AppImage ($version_key)..."
     local tmp_img="$FLINT_APP/Flint.AppImage.tmp"
-    if curl -fsSL "$appimage_url" -o "$tmp_img" 2>/dev/null; then
+    if download_with_progress "$appimage_url" "$tmp_img" "Flint.AppImage"; then
       chmod +x "$tmp_img"
       local extra_arg=""
       has_fuse2 || extra_arg="--appimage-extract-and-run"
@@ -478,7 +530,7 @@ build_from_source() {
     local tmp_dir archive
     tmp_dir="$(mktemp -d)"
     archive="$tmp_dir/flint.tar.gz"
-    curl -fsSL "$REPO_ARCHIVE_URL" -o "$archive"
+    download_with_progress "$REPO_ARCHIVE_URL" "$archive" "flint-source.tar.gz"
     tar -xzf "$archive" --strip-components=1 -C "$FLINT_SOURCE_CACHE"
     rm -rf "$tmp_dir"
     ok "Downloaded source archive"
