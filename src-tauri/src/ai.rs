@@ -954,6 +954,14 @@ mod tests {
             "https://api.openai.com/v1/chat/completions"
         );
         assert_eq!(
+            resolve_openai_base_url("openrouter", None).unwrap(),
+            "https://openrouter.ai/api/v1/chat/completions"
+        );
+        assert_eq!(
+            resolve_openai_base_url("nvidia-nim", None).unwrap(),
+            "https://integrate.api.nvidia.com/v1/chat/completions"
+        );
+        assert_eq!(
             resolve_openai_base_url("openai-compatible", Some("http://localhost:8080/v1/"))
                 .unwrap(),
             "http://localhost:8080/v1/chat/completions"
