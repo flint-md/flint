@@ -260,29 +260,29 @@ export function SettingsPanel() {
   }, 0);
 
   return (
-    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.7)', zIndex: 300, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', zIndex: 300, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
       onClick={close}>
-      <div style={{ width: 560, maxHeight: '85vh', background: '#171b21', border: '1px solid #303744', borderRadius: 12, overflow: 'hidden', boxShadow: '0 18px 48px rgba(0,0,0,0.42)' }}
+      <div style={{ width: 560, maxHeight: '85vh', background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 12, overflow: 'hidden', boxShadow: 'var(--shadow-lg)', color: 'var(--text)' }}
         onClick={e => e.stopPropagation()}>
 
         {/* Header */}
-        <div className="flex items-center justify-between" style={{ padding: '14px 18px', borderBottom: '1px solid #303744', background: 'linear-gradient(180deg, #1e232b, #171b21)' }}>
+        <div className="flex items-center justify-between" style={{ padding: '14px 18px', borderBottom: '1px solid var(--border)', background: 'var(--bg-elevated)' }}>
           <div className="flex items-center gap-2">
             <FlintLogo size={14} />
-            <span style={{ fontSize: 14, fontWeight: 600, color: '#d5dbe5' }}>{t('settings.title')}</span>
+            <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--text)' }}>{t('settings.title')}</span>
           </div>
           <button 
             onClick={close} 
             aria-label={t('settings.closeAria')}
-            style={{ background: 'none', border: 'none', color: '#768193', cursor: 'pointer', display: 'flex' }}
-            onMouseEnter={e => { e.currentTarget.style.color = '#d2d8e2'; }}
-            onMouseLeave={e => { e.currentTarget.style.color = '#768193'; }}>
+            style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', display: 'flex' }}
+            onMouseEnter={e => { e.currentTarget.style.color = 'var(--text)'; }}
+            onMouseLeave={e => { e.currentTarget.style.color = 'var(--text-muted)'; }}>
             <X size={16} aria-hidden="true" />
           </button>
         </div>
 
         {/* Tabs */}
-        <div className="flex" style={{ borderBottom: '1px solid #303744', background: '#161a20' }}>
+        <div className="flex" style={{ borderBottom: '1px solid var(--border)', background: 'var(--bg-base)' }}>
           {(['editor', 'ai', 'vault'] as const).map(tb => (
             <button
               key={tb}
@@ -291,8 +291,8 @@ export function SettingsPanel() {
               style={{
                 flex: 1, padding: '10px', background: 'none', border: 'none', cursor: 'pointer',
                 fontSize: 12, fontWeight: 500, textTransform: 'capitalize',
-                color: tab === tb ? '#d5dbe5' : '#7a8597',
-                borderBottom: tab === tb ? '2px solid #93a4c0' : '2px solid transparent',
+                color: tab === tb ? 'var(--text)' : 'var(--text-muted)',
+                borderBottom: tab === tb ? '2px solid var(--accent)' : '2px solid transparent',
                 transition: 'all 0.15s',
               }}>
               {tb === 'ai' ? 'AI' : tb}
@@ -301,7 +301,7 @@ export function SettingsPanel() {
         </div>
 
         {/* Content */}
-        <div style={{ padding: '18px', overflowY: 'auto', maxHeight: 'calc(85vh - 110px)', background: 'linear-gradient(180deg, rgba(255,255,255,0.015), transparent 240px)' }}>
+        <div style={{ padding: '18px', overflowY: 'auto', maxHeight: 'calc(85vh - 110px)', background: 'var(--bg-surface)' }}>
 
           {tab === 'editor' && (
             <div className="flex flex-col gap-5">
@@ -315,7 +315,7 @@ export function SettingsPanel() {
                   value={settings.fontSize}
                   aria-label={t('settings.fontSize')}
                   onChange={e => setSettings(s => ({ ...s, fontSize: parseInt(e.target.value) }))}
-                  style={{ flex: 1, accentColor: '#666' }} />
+                  style={{ flex: 1, accentColor: 'var(--accent)' }} />
               </SettingRow>
               <SettingRow icon={<Globe size={14} />} label={t('settings.language')}>
                 <label htmlFor="lang-select" className="sr-only">{t('settings.language')}</label>
@@ -323,7 +323,7 @@ export function SettingsPanel() {
                   id="lang-select"
                   value={settings.language}
                   onChange={e => setSettings(s => ({ ...s, language: e.target.value as FlintSettings['language'] }))}
-                  style={{ flex: 1, background: '#0d0d0d', border: '1px solid #1a1a1a', borderRadius: 4, padding: '5px 8px', color: '#aaa', fontSize: 12, outline: 'none' }}>
+                  style={{ flex: 1, background: 'var(--bg-deep)', border: '1px solid var(--border)', borderRadius: 4, padding: '5px 8px', color: 'var(--text)', fontSize: 12, outline: 'none' }}>
                   <option value="en">English</option>
                   <option value="de">Deutsch</option>
                   <option value="fr">Français</option>
@@ -337,7 +337,7 @@ export function SettingsPanel() {
                   value={settings.theme}
                   aria-label={t('settings.themeAria')}
                   onChange={e => setSettings(s => ({ ...s, theme: e.target.value as FlintSettings['theme'] }))}
-                  style={{ flex: 1, background: '#0d0d0d', border: '1px solid #1a1a1a', borderRadius: 4, padding: '5px 8px', color: '#aaa', fontSize: 12, outline: 'none' }}>
+                  style={{ flex: 1, background: 'var(--bg-deep)', border: '1px solid var(--border)', borderRadius: 4, padding: '5px 8px', color: 'var(--text)', fontSize: 12, outline: 'none' }}>
                   <option value="dark">{t('settings.themeDark')}</option>
                   <option value="light">{t('settings.themeLight')}</option>
                   <option value="rose">{t('settings.themeRose')}</option>
@@ -357,7 +357,7 @@ export function SettingsPanel() {
                   value={settings.tabSize}
                   aria-label={t('settings.tabSize')}
                   onChange={e => setSettings(s => ({ ...s, tabSize: parseInt(e.target.value) }))}
-                  style={{ flex: 1, accentColor: '#666' }} />
+                  style={{ flex: 1, accentColor: 'var(--accent)' }} />
               </SettingRow>
               <SettingRow icon={<WrapText size={14} />} label={t('settings.wordWrap')}>
                 <Toggle checked={settings.wordWrap} onChange={v => setSettings(s => ({ ...s, wordWrap: v }))} />
@@ -378,7 +378,7 @@ export function SettingsPanel() {
                   value={settings.editorStyle}
                   aria-label={t('settings.editorStyle')}
                   onChange={e => setSettings(s => ({ ...s, editorStyle: e.target.value as 'split' | 'tiptap' }))}
-                  style={{ flex: 1, background: '#0d0d0d', border: '1px solid #1a1a1a', borderRadius: 4, padding: '5px 8px', color: '#aaa', fontSize: 12, outline: 'none' }}>
+                  style={{ flex: 1, background: 'var(--bg-deep)', border: '1px solid var(--border)', borderRadius: 4, padding: '5px 8px', color: 'var(--text)', fontSize: 12, outline: 'none' }}>
                   <option value="split">{t('settings.editorClassic')}</option>
                   <option value="tiptap">{t('settings.editorTiptap')}</option>
                 </select>
@@ -389,24 +389,24 @@ export function SettingsPanel() {
           {tab === 'ai' && (
             <div className="flex flex-col gap-5">
               {/* Connection status */}
-              <div style={{ padding: 14, background: '#0d0d0d', borderRadius: 8, border: '1px solid #1a1a1a' }}>
+              <div style={{ padding: 14, background: 'var(--bg-base)', borderRadius: 8, border: '1px solid var(--border)' }}>
                 <div className="flex items-center justify-between" style={{ marginBottom: 8 }}>
                   <div className="flex items-center gap-2">
-                    <Brain size={16} style={{ color: '#666' }} />
-                    <span style={{ fontSize: 13, fontWeight: 600, color: '#888' }}>{t('settings.aiAgent')}</span>
+                    <Brain size={16} style={{ color: 'var(--text-muted)' }} />
+                    <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)' }}>{t('settings.aiAgent')}</span>
                   </div>
                   <div className="flex items-center gap-2">
-                    <div className="flex items-center gap-1" style={{ fontSize: 10, color: agentUp ? '#5a5' : '#655' }}>
+                    <div className="flex items-center gap-1" style={{ fontSize: 10, color: agentUp ? '#5a5' : 'var(--text-muted)' }}>
                       {agentUp ? <Wifi size={10} /> : <WifiOff size={10} />}
                       {agentUp ? t('settings.agentRunning') : t('settings.agentDown')}
                     </div>
-                    <button onClick={checkConnection} style={{ padding: '5px 8px', background: '#141414', border: '1px solid #1a1a1a', borderRadius: 5, color: '#888', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6, fontSize: 10 }}>
+                    <button onClick={checkConnection} style={{ padding: '5px 8px', background: 'var(--bg-elevated)', border: '1px solid var(--border)', borderRadius: 5, color: 'var(--text-secondary)', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6, fontSize: 10 }}>
                       <RefreshCw size={12} className={refreshing ? 'animate-spin' : ''} />
                       {refreshing ? 'Checking' : 'Check connection'}
                     </button>
                   </div>
                 </div>
-                <div style={{ fontSize: 11, color: '#95a1b3', lineHeight: 1.6 }}>
+                <div style={{ fontSize: 11, color: 'var(--text-secondary)', lineHeight: 1.6 }}>
                   {!agentUp
                     ? t('settings.agentOffline')
                     : state.aiSettings.provider === 'ollama' && ollamaStatus === 'connected'
@@ -430,7 +430,7 @@ export function SettingsPanel() {
                       provider: e.target.value as 'ollama',
                     },
                   })}
-                  style={{ flex: 1, background: '#0d0d0d', border: '1px solid #1a1a1a', borderRadius: 4, padding: '5px 8px', color: '#aaa', fontSize: 12, outline: 'none' }}>
+                  style={{ flex: 1, background: 'var(--bg-deep)', border: '1px solid var(--border)', borderRadius: 4, padding: '5px 8px', color: 'var(--text)', fontSize: 12, outline: 'none' }}>
                   <option value="ollama">{t('common.ollamaLocal')}</option>
                 </select>
               </SettingRow>
@@ -444,7 +444,7 @@ export function SettingsPanel() {
                     value={state.aiSettings.ollamaUrl}
                     aria-label={t('settings.ollamaUrl')}
                     onChange={e => dispatch({ type: 'UPDATE_AI_SETTINGS', payload: { ollamaUrl: e.target.value } })}
-                    style={{ flex: 1, background: '#0d0d0d', border: '1px solid #1a1a1a', borderRadius: 4, padding: '5px 8px', color: '#aaa', fontSize: 12, outline: 'none' }} />
+                    style={{ flex: 1, background: 'var(--bg-deep)', border: '1px solid var(--border)', borderRadius: 4, padding: '5px 8px', color: 'var(--text)', fontSize: 12, outline: 'none' }} />
                 </SettingRow>
               )}
 
@@ -458,7 +458,7 @@ export function SettingsPanel() {
                     aria-label={t('settings.apiKey')}
                     onChange={e => dispatch({ type: 'UPDATE_AI_SETTINGS', payload: { apiKey: e.target.value } })}
                     placeholder={state.aiSettings.provider === 'openai' ? 'sk-...' : state.aiSettings.provider === 'gemini' ? 'AIza...' : 'Paste provider key'}
-                    style={{ flex: 1, background: '#0d0d0d', border: '1px solid #1a1a1a', borderRadius: 4, padding: '5px 8px', color: '#aaa', fontSize: 12, outline: 'none' }} />
+                    style={{ flex: 1, background: 'var(--bg-deep)', border: '1px solid var(--border)', borderRadius: 4, padding: '5px 8px', color: 'var(--text)', fontSize: 12, outline: 'none' }} />
                 </SettingRow>
               )}
 
@@ -472,7 +472,7 @@ export function SettingsPanel() {
                     aria-label={t('settings.apiBaseUrl')}
                     onChange={e => dispatch({ type: 'UPDATE_AI_SETTINGS', payload: { apiBaseUrl: e.target.value } })}
                     placeholder="https://api.provider.com/v1"
-                    style={{ flex: 1, background: '#0d0d0d', border: '1px solid #1a1a1a', borderRadius: 4, padding: '5px 8px', color: '#aaa', fontSize: 12, outline: 'none' }} />
+                    style={{ flex: 1, background: 'var(--bg-deep)', border: '1px solid var(--border)', borderRadius: 4, padding: '5px 8px', color: 'var(--text)', fontSize: 12, outline: 'none' }} />
                 </SettingRow>
               )}
 
@@ -481,7 +481,7 @@ export function SettingsPanel() {
                 <div className="flex items-center gap-2" style={{ flex: 1 }}>
                   <select value={state.aiSettings.model}
                     onChange={e => dispatch({ type: 'UPDATE_AI_SETTINGS', payload: { model: e.target.value } })}
-                    style={{ flex: 1, background: '#0d0d0d', border: '1px solid #1a1a1a', borderRadius: 4, padding: '5px 8px', color: '#aaa', fontSize: 12, outline: 'none' }}>
+                    style={{ flex: 1, background: 'var(--bg-deep)', border: '1px solid var(--border)', borderRadius: 4, padding: '5px 8px', color: 'var(--text)', fontSize: 12, outline: 'none' }}>
                     {models.length === 0
                       ? <option value="">{t('common.noModelsFound')}</option>
                       : models.map(m => <option key={m} value={m}>{m}</option>)}
@@ -492,18 +492,18 @@ export function SettingsPanel() {
 
 
               {/* Internet Access */}
-              <div style={{ padding: 14, background: '#0d0d0d', borderRadius: 8, border: `1px solid ${state.aiSettings.internetAccess ? '#1a2a1a' : '#1a1a1a'}` }}>
+              <div style={{ padding: 14, background: 'var(--bg-base)', borderRadius: 8, border: `1px solid ${state.aiSettings.internetAccess ? 'var(--accent)' : 'var(--border)'}` }}>
                 <div className="flex items-center justify-between" style={{ marginBottom: 8 }}>
                   <div className="flex items-center gap-2">
-                    <Globe size={16} style={{ color: state.aiSettings.internetAccess ? '#5a5' : '#444' }} />
-                    <span style={{ fontSize: 13, fontWeight: 600, color: '#888' }}>{t('settings.internetAccess')}</span>
+                    <Globe size={16} style={{ color: state.aiSettings.internetAccess ? 'var(--accent)' : 'var(--text-muted)' }} />
+                    <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)' }}>{t('settings.internetAccess')}</span>
                   </div>
                   <Toggle
                     checked={state.aiSettings.internetAccess}
                     onChange={v => dispatch({ type: 'UPDATE_AI_SETTINGS', payload: { internetAccess: v } })}
                   />
                 </div>
-                <div style={{ fontSize: 11, color: '#444', lineHeight: 1.6 }}>
+                <div style={{ fontSize: 11, color: 'var(--text-muted)', lineHeight: 1.6 }}>
                   {state.aiSettings.internetAccess
                     ? t('settings.internetAccessOn')
                     : t('settings.internetAccessOff')}
@@ -514,37 +514,37 @@ export function SettingsPanel() {
               <SettingRow icon={<Hash size={14} />} label={t('settings.maxContextNotes')} value={`${state.aiSettings.maxContextNotes}`}>
                 <input type="range" min={2} max={20} value={state.aiSettings.maxContextNotes}
                   onChange={e => dispatch({ type: 'UPDATE_AI_SETTINGS', payload: { maxContextNotes: parseInt(e.target.value) } })}
-                  style={{ flex: 1, accentColor: '#666' }} />
+                  style={{ flex: 1, accentColor: 'var(--accent)' }} />
               </SettingRow>
 
               {/* Temperature */}
               <SettingRow icon={<AlignLeft size={14} />} label={t('settings.temperature')} value={state.aiSettings.temperature.toFixed(2)}>
                 <input type="range" min={0} max={200} value={Math.round(state.aiSettings.temperature * 100)}
                   onChange={e => dispatch({ type: 'UPDATE_AI_SETTINGS', payload: { temperature: parseInt(e.target.value) / 100 } })}
-                  style={{ flex: 1, accentColor: '#666' }} />
+                  style={{ flex: 1, accentColor: 'var(--accent)' }} />
               </SettingRow>
 
               <SettingRow icon={<Hash size={14} />} label={t('settings.maxOutputTokens')} value={`${state.aiSettings.maxOutputTokens}`}>
                 <input type="range" min={64} max={1024} step={32} value={state.aiSettings.maxOutputTokens}
                   onChange={e => dispatch({ type: 'UPDATE_AI_SETTINGS', payload: { maxOutputTokens: parseInt(e.target.value) } })}
-                  style={{ flex: 1, accentColor: '#666' }} />
+                  style={{ flex: 1, accentColor: 'var(--accent)' }} />
               </SettingRow>
 
 
 
               {/* How it works */}
-              <div style={{ padding: 12, background: '#060606', borderRadius: 6, border: '1px solid #151515' }}>
-                <div style={{ fontSize: 11, fontWeight: 600, color: '#555', marginBottom: 6 }}>{t('settings.howItWorksTitle')}</div>
-                <div style={{ fontSize: 10, color: '#3a3a3a', lineHeight: 1.6 }}>
-                  • {t('settings.buildsResponsesFrom')}<strong style={{ color: '#555' }}>{t('settings.noteMemoryGraph')}</strong><br />
-                  • {t('settings.worksWith')}<strong style={{ color: '#555' }}>{t('settings.supportedProviders')}</strong><br />
-                  • {t('settings.pasteApiKey')}<br />
-                  • {t('settings.requestsRoutedThrough')}<strong style={{ color: '#555' }}>Python agent</strong><br />
-                  • {t('settings.usesYourNotesAsMemory')}<strong style={{ color: '#555' }}>{t('settings.notesAsMemory')}</strong>{t('settings.notesAsMemoryDesc')}<br />
-                  • {t('settings.followsGraphConnections')}<strong style={{ color: '#555' }}>{t('settings.graphConnections')}</strong>{t('settings.graphConnectionsDesc')}<br />
-                  • <strong style={{ color: '#555' }}>{t('settings.internetAccess')}</strong>{t('settings.internetAccessDesc')}<br />
-                  • {t('settings.stillRun')}<strong style={{ color: '#555' }}>{t('settings.fullyLocal')}</strong>{t('settings.fullyLocalDesc')}<br />
-                  • {t('settings.Install local models')}<code style={{ background: '#111', padding: '1px 4px', borderRadius: 2 }}>{t('settings.ollamaPull')}</code>
+              <div style={{ padding: 12, background: 'var(--bg-deep)', borderRadius: 6, border: '1px solid var(--border)' }}>
+                <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>{t('settings.howItWorksTitle')}</div>
+                <div style={{ fontSize: 10, color: 'var(--text-muted)', lineHeight: 1.6 }}>
+                  - {t('settings.buildsResponsesFrom')}<strong style={{ color: 'var(--text-secondary)' }}>{t('settings.noteMemoryGraph')}</strong><br />
+                  - {t('settings.worksWith')}<strong style={{ color: 'var(--text-secondary)' }}>{t('settings.supportedProviders')}</strong><br />
+                  - {t('settings.pasteApiKey')}<br />
+                  - {t('settings.requestsRoutedThrough')}<strong style={{ color: 'var(--text-secondary)' }}>Python agent</strong><br />
+                  - {t('settings.usesYourNotesAsMemory')}<strong style={{ color: 'var(--text-secondary)' }}>{t('settings.notesAsMemory')}</strong>{t('settings.notesAsMemoryDesc')}<br />
+                  - {t('settings.followsGraphConnections')}<strong style={{ color: 'var(--text-secondary)' }}>{t('settings.graphConnections')}</strong>{t('settings.graphConnectionsDesc')}<br />
+                  - <strong style={{ color: 'var(--text-secondary)' }}>{t('settings.internetAccess')}</strong>{t('settings.internetAccessDesc')}<br />
+                  - {t('settings.stillRun')}<strong style={{ color: 'var(--text-secondary)' }}>{t('settings.fullyLocal')}</strong>{t('settings.fullyLocalDesc')}<br />
+                  - {t('settings.Install local models')}<code style={{ background: 'var(--bg-elevated)', padding: '1px 4px', borderRadius: 2 }}>{t('settings.ollamaPull')}</code>
                 </div>
               </div>
             </div>
@@ -553,15 +553,15 @@ export function SettingsPanel() {
           {tab === 'vault' && (
             <div className="flex flex-col gap-5">
               {/* Current vault info */}
-              <div style={{ padding: 14, background: '#0d0d0d', borderRadius: 8, border: '1px solid #1a1a1a' }}>
-                <div style={{ fontSize: 12, color: '#666', marginBottom: 6 }}>{t('settings.currentVault')}</div>
-                <div style={{ fontSize: 15, fontWeight: 600, color: '#aaa', marginBottom: 10 }}>{vault?.name || 'None'}</div>
+              <div style={{ padding: 14, background: 'var(--bg-base)', borderRadius: 8, border: '1px solid var(--border)' }}>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 6 }}>{t('settings.currentVault')}</div>
+                <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--text)', marginBottom: 10 }}>{vault?.name || 'None'}</div>
                 {vault?.isFolderVault && vault.folderPath && (
-                  <div style={{ fontSize: 10, color: '#444', marginBottom: 8, padding: '4px 8px', background: '#080808', borderRadius: 4, border: '1px solid #151515', wordBreak: 'break-all' }}>
+                  <div style={{ fontSize: 10, color: 'var(--text-muted)', marginBottom: 8, padding: '4px 8px', background: 'var(--bg-deep)', borderRadius: 4, border: '1px solid var(--border)', wordBreak: 'break-all' }}>
                      {vault.folderPath}
                   </div>
                 )}
-                <div className="flex gap-4" style={{ fontSize: 11, color: '#444' }}>
+                <div className="flex gap-4" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
                   <span>{noteCount} {t('settings.notes')}</span>
                   <span>{folderCount} {t('settings.folders')}</span>
                   <span>{totalLinks} {t('settings.links')}</span>
@@ -569,53 +569,53 @@ export function SettingsPanel() {
               </div>
 
               {/* Open folder as vault */}
-              <div style={{ padding: 14, background: '#0d0d0d', borderRadius: 8, border: '1px solid #1a1a1a' }}>
+              <div style={{ padding: 14, background: 'var(--bg-base)', borderRadius: 8, border: '1px solid var(--border)' }}>
                 <div className="flex items-center gap-2" style={{ marginBottom: 8 }}>
-                  <FolderOpen size={16} style={{ color: '#666' }} />
-                  <span style={{ fontSize: 13, fontWeight: 600, color: '#888' }}>{t('settings.openFolderAsVault')}</span>
+                  <FolderOpen size={16} style={{ color: 'var(--text-muted)' }} />
+                  <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)' }}>{t('settings.openFolderAsVault')}</span>
                 </div>
-                <div style={{ fontSize: 11, color: '#444', lineHeight: 1.6, marginBottom: 10 }}>
-                  {t('settings.selectFolder')} <code style={{ background: '#111', padding: '1px 4px', borderRadius: 2 }}>.md</code> {t('settings.mdFiles')}
+                <div style={{ fontSize: 11, color: 'var(--text-muted)', lineHeight: 1.6, marginBottom: 10 }}>
+                  {t('settings.selectFolder')} <code style={{ background: 'var(--bg-elevated)', padding: '1px 4px', borderRadius: 2 }}>.md</code> {t('settings.mdFiles')}
                 </div>
                 <button onClick={openFolderAsVault}
                   className="flex items-center gap-2"
-                  style={{ padding: '10px 14px', background: '#111', border: '1px solid #222', borderRadius: 6, color: '#999', cursor: 'pointer', fontSize: 12, width: '100%', textAlign: 'left' }}>
+                  style={{ padding: '10px 14px', background: 'var(--bg-elevated)', border: '1px solid var(--border-light)', borderRadius: 6, color: 'var(--text-secondary)', cursor: 'pointer', fontSize: 12, width: '100%', textAlign: 'left' }}>
                   <FolderOpen size={14} /> {t('settings.chooseFolder')}
                 </button>
               </div>
 
               {/* Import .md files */}
-              <div style={{ padding: 14, background: '#0d0d0d', borderRadius: 8, border: '1px solid #1a1a1a' }}>
+              <div style={{ padding: 14, background: 'var(--bg-base)', borderRadius: 8, border: '1px solid var(--border)' }}>
                 <div className="flex items-center gap-2" style={{ marginBottom: 8 }}>
-                  <FolderPlus size={16} style={{ color: '#666' }} />
-                  <span style={{ fontSize: 13, fontWeight: 600, color: '#888' }}>{t('settings.importMarkdown')}</span>
+                  <FolderPlus size={16} style={{ color: 'var(--text-muted)' }} />
+                  <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)' }}>{t('settings.importMarkdown')}</span>
                 </div>
-                <div style={{ fontSize: 11, color: '#444', lineHeight: 1.6, marginBottom: 10 }}>
-                  {t('settings.selectmult')}<code style={{ background: '#111', padding: '1px 4px', borderRadius: 2 }}>.md</code>{t('settings.mdFiles2')}
+                <div style={{ fontSize: 11, color: 'var(--text-muted)', lineHeight: 1.6, marginBottom: 10 }}>
+                  {t('settings.selectmult')}<code style={{ background: 'var(--bg-elevated)', padding: '1px 4px', borderRadius: 2 }}>.md</code>{t('settings.mdFiles2')}
                 </div>
                 <button onClick={importMarkdownFiles}
                   className="flex items-center gap-2"
-                  style={{ padding: '10px 14px', background: '#111', border: '1px solid #222', borderRadius: 6, color: '#999', cursor: 'pointer', fontSize: 12, width: '100%', textAlign: 'left' }}>
+                  style={{ padding: '10px 14px', background: 'var(--bg-elevated)', border: '1px solid var(--border-light)', borderRadius: 6, color: 'var(--text-secondary)', cursor: 'pointer', fontSize: 12, width: '100%', textAlign: 'left' }}>
                   <FolderPlus size={14} /> {t('settings.selectFiles')}
                 </button>
               </div>
 
               {/* Data management */}
               <div className="flex flex-col gap-2">
-                <div style={{ fontSize: 11, fontWeight: 600, color: '#555', marginBottom: 4 }}>{t('settings.dataManagement')}</div>
+                <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', marginBottom: 4 }}>{t('settings.dataManagement')}</div>
                 <button onClick={exportData}
                   className="flex items-center gap-2"
-                  style={{ padding: '10px 14px', background: '#0d0d0d', border: '1px solid #1a1a1a', borderRadius: 6, color: '#777', cursor: 'pointer', fontSize: 12, textAlign: 'left', width: '100%' }}>
+                  style={{ padding: '10px 14px', background: 'var(--bg-base)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text-secondary)', cursor: 'pointer', fontSize: 12, textAlign: 'left', width: '100%' }}>
                   <Download size={14} /> {t('settings.exportVaultData')}
                 </button>
                 <button onClick={importData}
                   className="flex items-center gap-2"
-                  style={{ padding: '10px 14px', background: '#0d0d0d', border: '1px solid #1a1a1a', borderRadius: 6, color: '#777', cursor: 'pointer', fontSize: 12, textAlign: 'left', width: '100%' }}>
+                  style={{ padding: '10px 14px', background: 'var(--bg-base)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text-secondary)', cursor: 'pointer', fontSize: 12, textAlign: 'left', width: '100%' }}>
                   <Upload size={14} /> {t('settings.importVaultData')}
                 </button>
                 <button onClick={clearAll}
                   className="flex items-center gap-2"
-                  style={{ padding: '10px 14px', background: '#0d0d0d', border: '1px solid #1a1a1a', borderRadius: 6, color: '#664444', cursor: 'pointer', fontSize: 12, textAlign: 'left', width: '100%' }}>
+                  style={{ padding: '10px 14px', background: 'var(--bg-base)', border: '1px solid var(--border)', borderRadius: 6, color: '#e06c75', cursor: 'pointer', fontSize: 12, textAlign: 'left', width: '100%' }}>
                   <Trash2 size={14} /> {t('settings.clearAllData')}
                 </button>
               </div>
@@ -630,9 +630,9 @@ export function SettingsPanel() {
 function SettingRow({ icon, label, value, children }: { icon: React.ReactNode; label: string; value?: string; children: React.ReactNode }) {
   return (
     <div className="flex items-center gap-3">
-      <span style={{ color: '#444', display: 'flex' }}>{icon}</span>
-      <span style={{ fontSize: 12, color: '#777', flex: 1 }}>{label}</span>
-      {value && <span style={{ fontSize: 11, color: '#444', marginRight: 8 }}>{value}</span>}
+      <span style={{ color: 'var(--text-muted)', display: 'flex' }}>{icon}</span>
+      <span style={{ fontSize: 12, color: 'var(--text-secondary)', flex: 1 }}>{label}</span>
+      {value && <span style={{ fontSize: 11, color: 'var(--text-muted)', marginRight: 8 }}>{value}</span>}
       {children}
     </div>
   );
@@ -643,11 +643,11 @@ function Toggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean
     <div onClick={() => onChange(!checked)}
       style={{
         width: 36, height: 20, borderRadius: 10, cursor: 'pointer',
-        background: checked ? '#444' : '#1a1a1a', position: 'relative',
-        transition: 'background 0.2s', border: `1px solid ${checked ? '#555' : '#222'}`,
+        background: checked ? 'var(--accent)' : 'var(--bg-deep)', position: 'relative',
+        transition: 'background 0.2s', border: `1px solid ${checked ? 'var(--accent)' : 'var(--border)'}`,
       }}>
       <div style={{
-        width: 14, height: 14, borderRadius: 7, background: checked ? '#ccc' : '#444',
+        width: 14, height: 14, borderRadius: 7, background: checked ? '#ffffff' : 'var(--text-muted)',
         position: 'absolute', top: 2, left: checked ? 18 : 2,
         transition: 'all 0.2s',
       }} />

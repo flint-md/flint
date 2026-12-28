@@ -94,8 +94,12 @@ function AppContent() {
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   
   useEffect(() => {
-  i18n.changeLanguage(state.appSettings.language);
-}, [state.appSettings.language]);
+    i18n.changeLanguage(state.appSettings.language);
+  }, [state.appSettings.language]);
+
+  useEffect(() => {
+    document.body.dataset.theme = state.appSettings.theme;
+  }, [state.appSettings.theme]);
 
   // Dynamic style tag for settings
   useEffect(() => {
