@@ -290,41 +290,6 @@ pub fn build_memory(
     lines.join("\n")
 }
 
-fn concise_note_reply(
-    notes: &[ChatNote],
-    query: &str,
-    active_note_id: Option<&str>,
-    memory: &str,
-) -> String {
-    if notes.is_empty() {
-        return "Your vault has no notes yet. Create a note first and I can help summarize or edit it."
-            .to_string();
-    }
-    let active = active_note_id.and_then(|id| notes.iter().find(|n| n.id == id));
-    let q = query.to_lowercase();
-    if q.contains("summary") || q.contains("summarize") {
-        if let Some(note) = active {
-            let preview: String = note.content.chars().take(280).collect();
-            return format!(
-                "Summary of \"{}\":\n\n{}",
-                note.title,
-                if preview.is_empty() {
-                    "(empty note)"
-                } else {
-                    &preview
-                }
-            );
-        }
-    }
-    let titles: Vec<&str> = notes.iter().take(5).map(|n| n.title.as_str()).collect();
-    format!(
-        "Vault has {} notes ({}).\n\n{}",
-        notes.len(),
-        titles.join(", "),
-        memory.lines().take(8).collect::<Vec<_>>().join("\n")
-    )
-}
-
 fn build_edit_prompt(system_prompt: &str, memory: &str, query: &str) -> String {
     format!(
         "{}\n\n{}\n\nThe user is asking to modify notes. Respond ONLY with valid JSON matching:\n\
@@ -439,8 +404,8 @@ async fn call_gemini(
         model.trim()
     };
     let endpoint = format!(
-        "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent?key={}",
-        selected_model, api_key
+        "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent",
+        selected_model
     );
 
     let mut contents: Vec<Value> = history
@@ -465,6 +430,7 @@ async fn call_gemini(
     let client = http_client(120)?;
     let resp = client
         .post(endpoint)
+        .header("x-goog-api-key", api_key)
         .json(&json!({
             "systemInstruction": { "parts": [{ "text": system_content }] },
             "contents": contents,
@@ -475,7 +441,7 @@ async fn call_gemini(
         }))
         .send()
         .await
-        .map_err(|e| format!("Gemini request failed: {}", e))?;
+        .map_err(|e| format!("Gemini request failed: {}", e.without_url()))?;
 
     if !resp.status().is_success() {
         let status = resp.status();
@@ -650,13 +616,11 @@ pub async fn ai_models(
         }
         let client = http_client(15)?;
         let resp = client
-            .get(format!(
-                "https://generativelanguage.googleapis.com/v1beta/models?key={}",
-                key.trim()
-            ))
+            .get("https://generativelanguage.googleapis.com/v1beta/models")
+            .header("x-goog-api-key", key.trim())
             .send()
             .await
-            .map_err(|e| format!("Failed to reach Gemini API: {}", e))?;
+            .map_err(|e| format!("Failed to reach Gemini API: {}", e.without_url()))?;
         if !resp.status().is_success() {
             return Err(format!("Gemini API error ({})", resp.status()));
         }
@@ -911,39 +875,29 @@ pub async fn ai_chat(
                 })
             } else {
                 let trimmed = raw_text.trim().to_string();
-                let content = if trimmed.is_empty() {
-                    concise_note_reply(
-                        &request.notes,
-                        &request.query,
-                        request.active_note_id.as_deref(),
-                        &memory,
-                    )
+                if trimmed.is_empty() {
+                    Ok(ChatResponse {
+                        content: String::new(),
+                        used_ollama: false,
+                        actions: None,
+                        error: Some("Provider returned an empty response.".to_string()),
+                    })
                 } else {
-                    trimmed
-                };
-                Ok(ChatResponse {
-                    content,
-                    used_ollama: true,
-                    actions: None,
-                    error: None,
-                })
+                    Ok(ChatResponse {
+                        content: trimmed,
+                        used_ollama: true,
+                        actions: None,
+                        error: None,
+                    })
+                }
             }
         }
-        Err(err) => {
-            let mut fallback = concise_note_reply(
-                &request.notes,
-                &request.query,
-                request.active_note_id.as_deref(),
-                &memory,
-            );
-            fallback.push_str(&format!("\n\n*Provider request failed: {}*", err));
-            Ok(ChatResponse {
-                content: fallback,
-                used_ollama: false,
-                actions: if edit_request { Some(Vec::new()) } else { None },
-                error: Some(err),
-            })
-        }
+        Err(err) => Ok(ChatResponse {
+            content: String::new(),
+            used_ollama: false,
+            actions: None,
+            error: Some(err),
+        }),
     }
 }
 
@@ -1022,5 +976,38 @@ mod tests {
         let serialized = serde_json::to_value(&resp).expect("serialize ChatResponse");
         assert_eq!(serialized["usedOllama"], true);
         assert!(serialized.get("actions").is_none());
+    }
+
+    #[tokio::test]
+    async fn openrouter_and_nvidia_nim_route_through_openai_arm() {
+        for provider in ["openrouter", "nvidia-nim"] {
+            let req = ChatRequest {
+                query: "Hello".to_string(),
+                notes: vec![ChatNote {
+                    id: "n1".to_string(),
+                    title: "Note".to_string(),
+                    content: "Content".to_string(),
+                }],
+                active_note_id: Some("n1".to_string()),
+                settings: ChatSettings {
+                    provider: Some(provider.to_string()),
+                    model: Some("test-model".to_string()),
+                    ollama_url: None,
+                    api_key: None,
+                    api_base_url: None,
+                    max_output_tokens: Some(128),
+                    temperature: Some(0.5),
+                    max_context_notes: Some(4),
+                    system_prompt: None,
+                },
+                history: vec![],
+                open_note_ids: vec!["n1".to_string()],
+            };
+            let tx = tauri::ipc::Channel::new(|_| Ok(()));
+            let res = ai_chat(req, tx).await.expect("ai_chat result");
+            assert_eq!(res.error.as_deref(), Some("Missing API key"));
+            assert!(res.content.is_empty());
+            assert!(!res.used_ollama);
+        }
     }
 }
