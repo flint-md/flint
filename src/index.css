@@ -1,6 +1,7 @@
 @import "tailwindcss";
 
 :root {
+  color-scheme: dark;
   --bg-deep: #181818;
   --bg-base: #1e1e1e;
   --bg-surface: #262626;
@@ -44,6 +45,7 @@ body[data-theme='dark'] {
 }
 
 body[data-theme='light'] {
+  color-scheme: light;
   --bg-deep: #eef2f8;
   --bg-base: #f5f7fb;
   --bg-surface: #ffffff;
@@ -327,4 +329,10 @@ html, body, #root {
   border: 1px solid var(--border-focus);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
   cursor: pointer;
+}
+
+select,
+select option {
+  background-color: var(--bg-deep);
+  color: var(--text);
 }
