@@ -158,7 +158,7 @@ export function Sidebar() {
       {/* Bottom vault switcher pill */}
       {activeVault && (
         <button
-          onClick={() => dispatch({ type: 'CLOSE_VAULT' })}
+          onClick={() => dispatch({ type: 'TOGGLE_VAULT_MODAL', payload: true })}
           title={activeVault.name}
           className="flex items-center justify-between w-full cursor-pointer"
           style={{
