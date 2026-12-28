@@ -672,7 +672,11 @@ pub async fn ai_models(
                     .filter(|m| {
                         m.get("supportedGenerationMethods")
                             .and_then(|s| s.as_array())
-                            .map(|methods| methods.iter().any(|v| v.as_str() == Some("generateContent")))
+                            .map(|methods| {
+                                methods
+                                    .iter()
+                                    .any(|v| v.as_str() == Some("generateContent"))
+                            })
                             .unwrap_or(true)
                     })
                     .filter_map(|m| m.get("name").and_then(|n| n.as_str()))
