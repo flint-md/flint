@@ -148,9 +148,58 @@ function Try-BinaryInstall {
   $ExtractDir = Join-Path $TempDir "extracted"
   New-Item -ItemType Directory -Force -Path $TempDir, $ExtractDir, $FlintHome, $FlintBin | Out-Null
 
+function Download-WithProgress {
+  param(
+    [string]$Uri,
+    [string]$OutFile,
+    [string]$Label
+  )
+  $req = [System.Net.HttpWebRequest]::Create($Uri)
+  $req.UserAgent = "Flint-Installer"
+  $req.AllowAutoRedirect = $true
+  $resp = $req.GetResponse()
+  try {
+    $totalBytes = $resp.ContentLength
+    $inStream = $resp.GetResponseStream()
+    $outStream = [System.IO.File]::Create($OutFile)
+    try {
+      $buffer = New-Object byte[] 65536
+      $downloaded = 0L
+      $width = 30
+      $lastUpdate = [DateTime]::MinValue
+      while (($read = $inStream.Read($buffer, 0, $buffer.Length)) -gt 0) {
+        $outStream.Write($buffer, 0, $read)
+        $downloaded += $read
+        $now = [DateTime]::UtcNow
+        if (($now - $lastUpdate).TotalMilliseconds -ge 100) {
+          $lastUpdate = $now
+          $mb = [Math]::Round($downloaded / 1MB, 1).ToString("0.0")
+          if ($totalBytes -gt 0) {
+            $pct = [Math]::Min(100, [int][Math]::Floor(($downloaded * 100) / $totalBytes))
+            $filled = [int][Math]::Floor(($pct * $width) / 100)
+            $empty = $width - $filled
+            $bar = ("#" * $filled) + ("-" * $empty)
+            Write-Host -NoNewline ("`r      {0}  [{1}] {2,3}%  {3} MiB" -f $Label, $bar, $pct, $mb)
+          } else {
+            Write-Host -NoNewline ("`r      {0}  [downloading...]  {1} MiB" -f $Label, $mb)
+          }
+        }
+      }
+      $finalMb = [Math]::Round($downloaded / 1MB, 1).ToString("0.0")
+      $fullBar = "#" * $width
+      Write-Host ("`r      {0}  [{1}] 100%  {2} MiB" -f $Label, $fullBar, $finalMb)
+    } finally {
+      $outStream.Dispose()
+      $inStream.Dispose()
+    }
+  } finally {
+    $resp.Dispose()
+  }
+}
+
   try {
     Write-Host "      Downloading $($ZipAsset.name)..."
-    Invoke-WebRequest -Uri $ZipAsset.browser_download_url -OutFile $ZipFile
+    Download-WithProgress -Uri $ZipAsset.browser_download_url -OutFile $ZipFile -Label $ZipAsset.name
     Expand-Archive -LiteralPath $ZipFile -DestinationPath $ExtractDir -Force
 
     # Find Flint.exe inside extracted archive
@@ -329,7 +378,7 @@ if ($LocalSource) {
   $Archive = Join-Path $TempDir "flint.zip"
   New-Item -ItemType Directory -Force -Path $TempDir | Out-Null
   Write-Host "      Downloading latest archive from GitHub ($RepoOwner/$RepoName branch $RepoBranch)..."
-  Invoke-WebRequest -Uri $RepoArchiveUrl -OutFile $Archive
+  Download-WithProgress -Uri $RepoArchiveUrl -OutFile $Archive -Label "flint-source.zip"
   Expand-Archive -LiteralPath $Archive -DestinationPath $TempDir -Force
   $Expanded = Get-ChildItem -Directory -LiteralPath $TempDir | Where-Object { $_.Name -like "$RepoName-*" } | Select-Object -First 1
   if (-not $Expanded) {
