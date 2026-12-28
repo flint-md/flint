@@ -90,7 +90,7 @@ function CommandPalette() {
 function AppContent() {
   const { t } = useTranslation();
   const { state, dispatch, createNote, openDailyNote } = useStore();
-  const { activeNoteId, viewMode, showGraphView, showCanvasView, showSearch, showCommandPalette, sidebarOpen, rightPanelOpen, activeVaultId, settingsOpen, showAIChat } = state;
+  const { activeNoteId, viewMode, showGraphView, showCanvasView, showSearch, showCommandPalette, sidebarOpen, rightPanelOpen, activeVaultId, settingsOpen, vaultModalOpen, showAIChat } = state;
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   
   useEffect(() => {
@@ -133,8 +133,6 @@ function AppContent() {
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
   }, [dispatch, createNote, openDailyNote, viewMode]);
-
-  if (!activeVaultId) return <VaultScreen />;
 
   const activeNote = state.notes.find(n => n.id === activeNoteId);
 
@@ -375,6 +373,7 @@ function AppContent() {
       {showSearch && <SearchModal />}
       {showCommandPalette && <CommandPalette />}
       {settingsOpen && <SettingsPanel />}
+      {(vaultModalOpen || !activeVaultId) && <VaultScreen />}
     </div>
   );
 }
