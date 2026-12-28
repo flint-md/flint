@@ -672,7 +672,11 @@ pub async fn ai_models(
                     .filter(|m| {
                         m.get("supportedGenerationMethods")
                             .and_then(|s| s.as_array())
-                            .map(|methods| methods.iter().any(|v| v.as_str() == Some("generateContent")))
+                            .map(|methods| {
+                                methods
+                                    .iter()
+                                    .any(|v| v.as_str() == Some("generateContent"))
+                            })
                             .unwrap_or(true)
                     })
                     .filter_map(|m| m.get("name").and_then(|n| n.as_str()))
@@ -952,6 +956,14 @@ mod tests {
         assert_eq!(
             resolve_openai_base_url("openai", None).unwrap(),
             "https://api.openai.com/v1/chat/completions"
+        );
+        assert_eq!(
+            resolve_openai_base_url("openrouter", None).unwrap(),
+            "https://openrouter.ai/api/v1/chat/completions"
+        );
+        assert_eq!(
+            resolve_openai_base_url("nvidia-nim", None).unwrap(),
+            "https://integrate.api.nvidia.com/v1/chat/completions"
         );
         assert_eq!(
             resolve_openai_base_url("openai-compatible", Some("http://localhost:8080/v1/"))

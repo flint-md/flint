@@ -580,11 +580,41 @@ export function AIChat() {
             </div>
             <div style={{
               padding: '10px 14px', borderRadius: 8, fontSize: 12, lineHeight: 1.7,
-              background: msg.role === 'user' ? '#0c0c0c' : '#0a0a0a',
-              border: `1px solid ${msg.role === 'user' ? '#181818' : '#141414'}`,
-              color: msg.role === 'user' ? '#aaa' : '#999',
+              background: msg.role === 'user' ? 'var(--bg-elevated)' : 'var(--bg-base)',
+              border: '1px solid var(--border)',
+              color: 'var(--text)',
             }}>
               <MessageContent text={msg.content} />
+              {msg.role === 'assistant' && msg.citations && msg.citations.length > 0 && (
+                <div style={{ marginTop: 8, paddingTop: 6, borderTop: '1px solid var(--border)' }}>
+                  <div style={{ fontSize: 9, color: 'var(--text-muted)', marginBottom: 4, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                    Sources
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {msg.citations.map(c => (
+                      <button
+                        key={c.noteId}
+                        onClick={() => dispatch({ type: 'OPEN_TAB', payload: c.noteId })}
+                        title={c.snippet}
+                        className="flex items-center gap-1 cursor-pointer"
+                        style={{
+                          padding: '2px 7px',
+                          borderRadius: 4,
+                          background: 'var(--bg-surface)',
+                          border: '1px solid var(--border-light)',
+                          color: 'var(--text-secondary)',
+                          fontSize: 10,
+                        }}
+                        onMouseEnter={e => { e.currentTarget.style.borderColor = 'var(--accent)'; e.currentTarget.style.color = 'var(--text)'; }}
+                        onMouseLeave={e => { e.currentTarget.style.borderColor = 'var(--border-light)'; e.currentTarget.style.color = 'var(--text-secondary)'; }}
+                      >
+                        <BookOpen size={9} />
+                        <span>{c.title}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         ))}
