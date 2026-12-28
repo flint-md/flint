@@ -2,6 +2,7 @@ import { useState, useRef, useEffect, useCallback } from 'react';
 import { useStore } from '../store';
 import { askFlintAI, PROVIDER_PRESETS, testProviderConnection } from '../services/ollama';
 import { FlintLogo } from './FlintLogo';
+import { ThemedSelect } from './ThemedSelect';
 import { X, Send, Trash2, User, Loader2, Settings, Wifi, WifiOff, Globe, Brain, BookOpen, Network, Sparkles, Zap, RefreshCw } from 'lucide-react';
 import type { AIAction, AIProvider, ContextScope } from '../types';
 import { useTranslation } from 'react-i18next';
@@ -387,19 +388,22 @@ export function AIChat() {
               : connectionError || `Disconnected from ${providerName}`}
           </div>
           <ConfigField label={t('ai.provider')}>
-            <select value={aiSettings.provider}
-              onChange={e => {
-                const next = e.target.value as AIProvider;
+            <ThemedSelect
+              value={aiSettings.provider}
+              ariaLabel={t('ai.provider')}
+              fontSize={11}
+              onChange={val => {
+                const next = val as AIProvider;
                 dispatch({
                   type: 'UPDATE_AI_SETTINGS',
                   payload: { provider: next, apiBaseUrl: PROVIDER_PRESETS[next].defaultBaseUrl, model: '' },
                 });
               }}
-              style={{ ...inputStyle, fontSize: 11 }}>
-              {(Object.keys(PROVIDER_PRESETS) as AIProvider[]).map(key => (
-                <option key={key} value={key}>{PROVIDER_PRESETS[key].label}</option>
-              ))}
-            </select>
+              options={(Object.keys(PROVIDER_PRESETS) as AIProvider[]).map(key => ({
+                value: key,
+                label: PROVIDER_PRESETS[key].label,
+              }))}
+            />
           </ConfigField>
           {aiSettings.provider === 'ollama' && (
             <ConfigField label={t('ai.ollamaUrl')}>
@@ -426,11 +430,13 @@ export function AIChat() {
           )}
           <ConfigField label={t('ai.model')}>
             {models.length > 0 ? (
-              <select value={aiSettings.model}
-                onChange={e => dispatch({ type: 'UPDATE_AI_SETTINGS', payload: { model: e.target.value } })}
-                style={{ ...inputStyle, fontSize: 11 }}>
-                {models.map(m => <option key={m} value={m}>{m}</option>)}
-              </select>
+              <ThemedSelect
+                value={aiSettings.model}
+                ariaLabel={t('ai.model')}
+                fontSize={11}
+                onChange={val => dispatch({ type: 'UPDATE_AI_SETTINGS', payload: { model: val } })}
+                options={models.map(m => ({ value: m, label: m }))}
+              />
             ) : (
               <input type="text" value={aiSettings.model}
                 onChange={e => dispatch({ type: 'UPDATE_AI_SETTINGS', payload: { model: e.target.value } })}

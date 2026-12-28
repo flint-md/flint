@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useStore } from '../store';
 import { FlintLogo } from './FlintLogo';
+import { ThemedSelect } from './ThemedSelect';
 import { X, Type, Save, AlignLeft, Hash, WrapText, CheckSquare, Download, Upload, Trash2, Brain, Wifi, WifiOff, RefreshCw, Globe, FolderOpen, FolderPlus } from 'lucide-react';
 import { PROVIDER_PRESETS, testProviderConnection } from '../services/ollama';
 import {
@@ -304,32 +305,35 @@ export function SettingsPanel() {
               </SettingRow>
               <SettingRow icon={<Globe size={14} />} label={t('settings.language')}>
                 <label htmlFor="lang-select" className="sr-only">{t('settings.language')}</label>
-                <select
+                <ThemedSelect
                   id="lang-select"
                   value={settings.language}
-                  onChange={e => setSettings(s => ({ ...s, language: e.target.value as FlintSettings['language'] }))}
-                  style={{ flex: 1, background: 'var(--bg-deep)', border: '1px solid var(--border)', borderRadius: 4, padding: '5px 8px', color: 'var(--text)', fontSize: 12, outline: 'none' }}>
-                  <option value="en">English</option>
-                  <option value="de">Deutsch</option>
-                  <option value="fr">Français</option>
-                  <option value="ru">Русский</option>
-                </select>
+                  ariaLabel={t('settings.language')}
+                  onChange={val => setSettings(s => ({ ...s, language: val as FlintSettings['language'] }))}
+                  options={[
+                    { value: 'en', label: 'English' },
+                    { value: 'de', label: 'Deutsch' },
+                    { value: 'fr', label: 'Français' },
+                    { value: 'ru', label: 'Русский' },
+                  ]}
+                />
               </SettingRow>
               <SettingRow icon={<Type size={14} />} label={t('settings.appTheme')}>
                 <label htmlFor="theme-select" className="sr-only">{t('settings.selectThemeLabel')}</label>
-                <select
+                <ThemedSelect
                   id="theme-select"
                   value={settings.theme}
-                  aria-label={t('settings.themeAria')}
-                  onChange={e => setSettings(s => ({ ...s, theme: e.target.value as FlintSettings['theme'] }))}
-                  style={{ flex: 1, background: 'var(--bg-deep)', border: '1px solid var(--border)', borderRadius: 4, padding: '5px 8px', color: 'var(--text)', fontSize: 12, outline: 'none' }}>
-                  <option value="dark">{t('settings.themeDark')}</option>
-                  <option value="light">{t('settings.themeLight')}</option>
-                  <option value="rose">{t('settings.themeRose')}</option>
-                  <option value="ocean">{t('settings.themeOcean')}</option>
-                  <option value="forest">{t('settings.themeForest')}</option>
-                  <option value="amber">{t('settings.themeAmber')}</option>
-                </select>
+                  ariaLabel={t('settings.themeAria')}
+                  onChange={val => setSettings(s => ({ ...s, theme: val as FlintSettings['theme'] }))}
+                  options={[
+                    { value: 'dark', label: t('settings.themeDark') },
+                    { value: 'light', label: t('settings.themeLight') },
+                    { value: 'rose', label: t('settings.themeRose') },
+                    { value: 'ocean', label: t('settings.themeOcean') },
+                    { value: 'forest', label: t('settings.themeForest') },
+                    { value: 'amber', label: t('settings.themeAmber') },
+                  ]}
+                />
               </SettingRow>
               <SettingRow icon={<Hash size={14} />} label={t('settings.tabSize')} value={`${settings.tabSize}`}>
                 <label htmlFor="tab-size-slider" className="sr-only">{t('settings.tabSizeHelp')}</label>
@@ -358,15 +362,16 @@ export function SettingsPanel() {
               </SettingRow>
               <SettingRow icon={<Type size={14} />} label={t('settings.editorStyle')}>
                 <label htmlFor="editor-style-select" className="sr-only">{t('settings.selectEditorStyle')}</label>
-                <select
+                <ThemedSelect
                   id="editor-style-select"
                   value={settings.editorStyle}
-                  aria-label={t('settings.editorStyle')}
-                  onChange={e => setSettings(s => ({ ...s, editorStyle: e.target.value as 'split' | 'tiptap' }))}
-                  style={{ flex: 1, background: 'var(--bg-deep)', border: '1px solid var(--border)', borderRadius: 4, padding: '5px 8px', color: 'var(--text)', fontSize: 12, outline: 'none' }}>
-                  <option value="split">{t('settings.editorClassic')}</option>
-                  <option value="tiptap">{t('settings.editorTiptap')}</option>
-                </select>
+                  ariaLabel={t('settings.editorStyle')}
+                  onChange={val => setSettings(s => ({ ...s, editorStyle: val as 'split' | 'tiptap' }))}
+                  options={[
+                    { value: 'split', label: t('settings.editorClassic') },
+                    { value: 'tiptap', label: t('settings.editorTiptap') },
+                  ]}
+                />
               </SettingRow>
             </div>
           )}
@@ -399,9 +404,11 @@ export function SettingsPanel() {
               </div>
 
               <SettingRow icon={<Brain size={14} />} label={t('ai.provider')}>
-                <select value={state.aiSettings.provider}
-                  onChange={e => {
-                    const next = e.target.value as AIProvider;
+                <ThemedSelect
+                  value={state.aiSettings.provider}
+                  ariaLabel={t('ai.provider')}
+                  onChange={val => {
+                    const next = val as AIProvider;
                     dispatch({
                       type: 'UPDATE_AI_SETTINGS',
                       payload: {
@@ -411,11 +418,11 @@ export function SettingsPanel() {
                       },
                     });
                   }}
-                  style={{ flex: 1, background: 'var(--bg-deep)', border: '1px solid var(--border)', borderRadius: 4, padding: '5px 8px', color: 'var(--text)', fontSize: 12, outline: 'none' }}>
-                  {(Object.keys(PROVIDER_PRESETS) as AIProvider[]).map(key => (
-                    <option key={key} value={key}>{PROVIDER_PRESETS[key].label}</option>
-                  ))}
-                </select>
+                  options={(Object.keys(PROVIDER_PRESETS) as AIProvider[]).map(key => ({
+                    value: key,
+                    label: PROVIDER_PRESETS[key].label,
+                  }))}
+                />
               </SettingRow>
 
               {state.aiSettings.provider === 'ollama' && (
@@ -461,20 +468,21 @@ export function SettingsPanel() {
 
 
               <SettingRow icon={<Brain size={14} />} label={t('settings.model')} value={models.length ? `${models.length}` : undefined}>
-                <div className="flex items-center gap-2" style={{ flex: 1 }}>
+                <div className="flex items-center gap-2" style={{ flex: 1, minWidth: 0 }}>
                   {models.length > 0 ? (
-                    <select value={state.aiSettings.model}
-                      onChange={e => dispatch({ type: 'UPDATE_AI_SETTINGS', payload: { model: e.target.value } })}
-                      style={{ flex: 1, background: 'var(--bg-deep)', border: '1px solid var(--border)', borderRadius: 4, padding: '5px 8px', color: 'var(--text)', fontSize: 12, outline: 'none' }}>
-                      {models.map(m => <option key={m} value={m}>{m}</option>)}
-                    </select>
+                    <ThemedSelect
+                      value={state.aiSettings.model}
+                      ariaLabel={t('settings.model')}
+                      onChange={val => dispatch({ type: 'UPDATE_AI_SETTINGS', payload: { model: val } })}
+                      options={models.map(m => ({ value: m, label: m }))}
+                    />
                   ) : (
                     <input
                       type="text"
                       value={state.aiSettings.model}
                       onChange={e => dispatch({ type: 'UPDATE_AI_SETTINGS', payload: { model: e.target.value } })}
                       placeholder={t('common.noModelsFound')}
-                      style={{ flex: 1, background: 'var(--bg-deep)', border: '1px solid var(--border)', borderRadius: 4, padding: '5px 8px', color: 'var(--text)', fontSize: 12, outline: 'none' }}
+                      style={{ flex: 1, background: 'var(--bg-deep)', border: '1px solid var(--border)', borderRadius: 6, padding: '6px 10px', color: 'var(--text)', fontSize: 12, outline: 'none' }}
                     />
                   )}
                 </div>
