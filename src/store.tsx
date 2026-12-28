@@ -172,6 +172,7 @@ function loadState(): AppState | null {
         showSearch: false,
         showCommandPalette: false,
         settingsOpen: false,
+        vaultModalOpen: false,
         showAIChat: parsed.showAIChat ?? false,
         aiMessages: parsed.aiMessages || [],
         aiSettings: normalizeAISettings(parsed.aiSettings),
@@ -427,6 +428,7 @@ function getInitialState(): AppState {
     showSearch: false,
     showCommandPalette: false,
     settingsOpen: false,
+    vaultModalOpen: false,
     showAIChat: false,
     aiMessages: [],
     aiSettings: DEFAULT_AI_SETTINGS,
@@ -460,6 +462,7 @@ type Action =
   | { type: 'TOGGLE_SEARCH' }
   | { type: 'TOGGLE_COMMAND_PALETTE' }
   | { type: 'TOGGLE_SETTINGS' }
+  | { type: 'TOGGLE_VAULT_MODAL'; payload?: boolean }
   | { type: 'TOGGLE_AI_CHAT' }
   | { type: 'ADD_AI_MESSAGE'; payload: ChatMessage }
   | { type: 'CLEAR_AI_MESSAGES' }
@@ -490,7 +493,7 @@ function reducer(state: AppState, action: Action): AppState {
     case 'OPEN_VAULT': {
       const vault = state.vaults.find(v => v.id === action.payload);
       if (!vault) return state;
-      return syncActiveVaultState({ ...state, activeVaultId: vault.id, showGraphView: false, showCanvasView: false, showSearch: false, showCommandPalette: false });
+      return syncActiveVaultState({ ...state, activeVaultId: vault.id, vaultModalOpen: false, showGraphView: false, showCanvasView: false, showSearch: false, showCommandPalette: false });
     }
     case 'CLOSE_VAULT': return syncActiveVaultState({ ...state, activeVaultId: null, showGraphView: false, showCanvasView: false, showSearch: false, showCommandPalette: false });
     case 'DELETE_VAULT': {
@@ -542,6 +545,7 @@ function reducer(state: AppState, action: Action): AppState {
     case 'TOGGLE_SEARCH': return { ...state, showSearch: !state.showSearch };
     case 'TOGGLE_COMMAND_PALETTE': return { ...state, showCommandPalette: !state.showCommandPalette };
     case 'TOGGLE_SETTINGS': return { ...state, settingsOpen: !state.settingsOpen };
+    case 'TOGGLE_VAULT_MODAL': return { ...state, vaultModalOpen: action.payload !== undefined ? action.payload : !state.vaultModalOpen };
     case 'TOGGLE_AI_CHAT': return { ...state, showAIChat: !state.showAIChat };
     case 'ADD_AI_MESSAGE': return { ...state, aiMessages: [...state.aiMessages, action.payload] };
     case 'CLEAR_AI_MESSAGES': return { ...state, aiMessages: [] };

@@ -1,17 +1,20 @@
 import { useState, useRef, useEffect } from 'react';
 import { useStore } from '../store';
-import { FileText, Folder, FolderOpen, ChevronRight, ChevronDown, Plus, FolderPlus, Search, Pin, Trash2, CalendarDays, Pencil, ChevronsUpDown } from 'lucide-react';
+import { FileText, Folder, FolderOpen, ChevronRight, ChevronDown, Plus, FolderPlus, Search, Pin, Trash2, CalendarDays, Pencil, ChevronsUpDown, Waypoints, ArrowLeft, ArrowRight, ArrowLeftRight } from 'lucide-react';
+import { getHandle, writeMarkdownFile } from '../services/filesystem';
 import { useTranslation } from 'react-i18next';
 
 export function Sidebar() {
   const { t } = useTranslation();
-  const { state, dispatch, createNote, createFolder, openDailyNote } = useStore();
+  const { state, dispatch, createNote, createFolder, openDailyNote, getBacklinks, getOutgoingLinks } = useStore();
   const [search, setSearch] = useState('');
   const [ctx, setCtx] = useState<{ type: 'note' | 'folder'; id: string; x: number; y: number } | null>(null);
   const [newFolderName, setNewFolderName] = useState('');
   const [showNewFolder, setShowNewFolder] = useState(false);
   const [renamingNoteId, setRenamingNoteId] = useState<string | null>(null);
   const [renamingFolderId, setRenamingFolderId] = useState<string | null>(null);
+  const [nodesOpen, setNodesOpen] = useState(false);
+  const [dragOverNodes, setDragOverNodes] = useState(false);
 
   const filtered = search.trim()
     ? state.notes.filter(n => n.title.toLowerCase().includes(search.toLowerCase()))
@@ -22,6 +25,67 @@ export function Sidebar() {
   const folders = state.folders;
 
   const activeVault = state.vaults.find(v => v.id === state.activeVaultId);
+  const activeNote = state.notes.find(n => n.id === state.activeNoteId) || null;
+
+  const outgoingNotes = activeNote ? getOutgoingLinks(activeNote.id) : [];
+  const backlinkNotes = activeNote ? getBacklinks(activeNote.id) : [];
+  const connectedMap = new Map<string, { id: string; title: string; dir: 'out' | 'in' | 'both' }>();
+  for (const n of outgoingNotes) {
+    connectedMap.set(n.id, { id: n.id, title: n.title, dir: 'out' });
+  }
+  for (const n of backlinkNotes) {
+    const existing = connectedMap.get(n.id);
+    if (existing) {
+      existing.dir = 'both';
+    } else {
+      connectedMap.set(n.id, { id: n.id, title: n.title, dir: 'in' });
+    }
+  }
+  const connectedNotes = Array.from(connectedMap.values());
+
+  const handleNodesDragOver = (e: React.DragEvent) => {
+    if (!activeNote) return;
+    if (e.dataTransfer.types.includes('text/flint-note-title') || e.dataTransfer.types.includes('text/plain')) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+      if (!dragOverNodes) setDragOverNodes(true);
+    }
+  };
+
+  const handleNodesDragLeave = () => {
+    setDragOverNodes(false);
+  };
+
+  const handleNodesDrop = async (e: React.DragEvent) => {
+    e.preventDefault();
+    setDragOverNodes(false);
+    if (!activeNote) return;
+
+    let droppedTitle = e.dataTransfer.getData('text/flint-note-title').trim();
+    if (!droppedTitle) {
+      const plain = e.dataTransfer.getData('text/plain').trim();
+      const match = plain.match(/^\[\[([^\]|]+)(?:\|[^\]]+)?\]\]$/);
+      if (match) droppedTitle = match[1].trim();
+    }
+    if (!droppedTitle || droppedTitle.toLowerCase() === activeNote.title.toLowerCase()) return;
+
+    const escaped = droppedTitle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const alreadyLinked = new RegExp(`\\[\\[${escaped}(?:\\|[^\\]]+)?\\]\\]`, 'i').test(activeNote.content);
+    if (!alreadyLinked) {
+      const separator = activeNote.content.length === 0 || activeNote.content.endsWith('\n') ? '' : '\n';
+      const nextContent = `${activeNote.content}${separator}[[${droppedTitle}]]`;
+      dispatch({ type: 'UPDATE_NOTE', payload: { id: activeNote.id, content: nextContent } });
+      if (state.activeVaultId && state.hasFolderHandle) {
+        try {
+          const handle = await getHandle(state.activeVaultId);
+          if (handle) await writeMarkdownFile(handle, activeNote.title, nextContent);
+        } catch {
+          // ignore fs sync error
+        }
+      }
+    }
+    setNodesOpen(true);
+  };
 
   return (
     <div className="animate-slide-right flex flex-col shrink-0"
@@ -155,29 +219,127 @@ export function Sidebar() {
         ))}
       </div>
 
-      {/* Bottom vault switcher pill */}
-      {activeVault && (
-        <button
-          onClick={() => dispatch({ type: 'CLOSE_VAULT' })}
-          title={activeVault.name}
-          className="flex items-center justify-between w-full cursor-pointer"
+      {/* Connected nodes list above bottom bar */}
+      {nodesOpen && (
+        <div
+          onDragOver={handleNodesDragOver}
+          onDragLeave={handleNodesDragLeave}
+          onDrop={handleNodesDrop}
           style={{
-            padding: '7px 12px',
-            background: 'var(--bg-surface)',
-            border: 'none',
             borderTop: '1px solid var(--border)',
-            color: 'var(--text-secondary)',
-            fontSize: 12,
-            textAlign: 'left',
+            background: dragOverNodes ? 'var(--bg-elevated)' : 'var(--bg-base)',
+            maxHeight: 170,
+            overflowY: 'auto',
+            padding: '6px 8px',
           }}
-          onMouseEnter={e => { e.currentTarget.style.background = 'var(--bg-hover)'; e.currentTarget.style.color = 'var(--text)'; }}
-          onMouseLeave={e => { e.currentTarget.style.background = 'var(--bg-surface)'; e.currentTarget.style.color = 'var(--text-secondary)'; }}
         >
-          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 500 }}>
-            {activeVault.name}
-          </span>
-          <ChevronsUpDown size={13} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
-        </button>
+          <div className="flex items-center justify-between" style={{ padding: '2px 4px 6px', fontSize: 10, fontWeight: 600, color: 'var(--text-dim)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+            <span>Nodes</span>
+            <span>{activeNote ? connectedNotes.length : 0}</span>
+          </div>
+          {!activeNote ? (
+            <div style={{ padding: '4px', fontSize: 11, color: 'var(--text-dim)' }}>
+              Open a note to view nodes
+            </div>
+          ) : connectedNotes.length === 0 ? (
+            <div style={{ padding: '4px', fontSize: 11, color: 'var(--text-dim)' }}>
+              Drag a note here to link [[name]]
+            </div>
+          ) : (
+            connectedNotes.map(item => (
+              <button
+                key={item.id}
+                onClick={() => dispatch({ type: 'OPEN_TAB', payload: item.id })}
+                className="flex items-center gap-2 w-full cursor-pointer"
+                style={{
+                  padding: '4px 6px',
+                  borderRadius: 5,
+                  border: 'none',
+                  background: 'transparent',
+                  color: 'var(--text-secondary)',
+                  fontSize: 12,
+                  textAlign: 'left',
+                }}
+                onMouseEnter={e => { e.currentTarget.style.background = 'var(--bg-hover)'; e.currentTarget.style.color = 'var(--text)'; }}
+                onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = 'var(--text-secondary)'; }}
+              >
+                {item.dir === 'both' ? (
+                  <ArrowLeftRight size={11} style={{ color: 'var(--accent)', flexShrink: 0 }} />
+                ) : item.dir === 'out' ? (
+                  <ArrowRight size={11} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
+                ) : (
+                  <ArrowLeft size={11} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
+                )}
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.title}</span>
+              </button>
+            ))
+          )}
+        </div>
+      )}
+
+      {/* Bottom vault switcher and nodes bar */}
+      {activeVault && (
+        <div
+          className="flex items-center w-full shrink-0"
+          style={{
+            background: 'var(--bg-surface)',
+            borderTop: '1px solid var(--border)',
+          }}
+        >
+          <button
+            onClick={() => dispatch({ type: 'TOGGLE_VAULT_MODAL', payload: true })}
+            title={activeVault.name}
+            className="flex items-center justify-between cursor-pointer"
+            style={{
+              flex: 1,
+              minWidth: 0,
+              padding: '7px 10px',
+              background: 'var(--bg-surface)',
+              border: 'none',
+              color: 'var(--text-secondary)',
+              fontSize: 12,
+              textAlign: 'left',
+            }}
+            onMouseEnter={e => { e.currentTarget.style.background = 'var(--bg-hover)'; e.currentTarget.style.color = 'var(--text)'; }}
+            onMouseLeave={e => { e.currentTarget.style.background = 'var(--bg-surface)'; e.currentTarget.style.color = 'var(--text-secondary)'; }}
+          >
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 500 }}>
+              {activeVault.name}
+            </span>
+            <ChevronsUpDown size={13} style={{ color: 'var(--text-muted)', flexShrink: 0, marginLeft: 4 }} />
+          </button>
+
+          <button
+            onClick={() => setNodesOpen(v => !v)}
+            onDragOver={handleNodesDragOver}
+            onDragLeave={handleNodesDragLeave}
+            onDrop={handleNodesDrop}
+            title="Drag notes here to connect [[name]] or click to view"
+            className="flex items-center justify-between cursor-pointer"
+            style={{
+              flex: 1,
+              minWidth: 0,
+              padding: '7px 10px',
+              background: dragOverNodes ? 'var(--bg-elevated)' : nodesOpen ? 'var(--bg-elevated)' : 'var(--bg-surface)',
+              border: 'none',
+              borderLeft: '1px solid var(--border)',
+              outline: dragOverNodes ? '1px solid var(--accent)' : 'none',
+              color: dragOverNodes || nodesOpen ? 'var(--text)' : 'var(--text-secondary)',
+              fontSize: 12,
+              textAlign: 'left',
+            }}
+            onMouseEnter={e => { if (!dragOverNodes) { e.currentTarget.style.background = 'var(--bg-hover)'; e.currentTarget.style.color = 'var(--text)'; } }}
+            onMouseLeave={e => { if (!dragOverNodes) { e.currentTarget.style.background = nodesOpen ? 'var(--bg-elevated)' : 'var(--bg-surface)'; e.currentTarget.style.color = nodesOpen ? 'var(--text)' : 'var(--text-secondary)'; } }}
+          >
+            <span className="flex items-center gap-1.5" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 500 }}>
+              <Waypoints size={12} style={{ color: dragOverNodes ? 'var(--accent)' : 'var(--text-muted)', flexShrink: 0 }} />
+              Nodes
+            </span>
+            <span style={{ fontSize: 10, color: 'var(--text-muted)', marginLeft: 4, flexShrink: 0 }}>
+              {activeNote ? connectedNotes.length : 0}
+            </span>
+          </button>
+        </div>
       )}
 
       {/* Context menu */}

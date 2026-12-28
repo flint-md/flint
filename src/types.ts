@@ -166,6 +166,7 @@ export interface AppState {
   showSearch: boolean;
   showCommandPalette: boolean;
   settingsOpen: boolean;
+  vaultModalOpen: boolean;
   showAIChat: boolean;
   aiMessages: ChatMessage[];
   aiSettings: AISettings;
