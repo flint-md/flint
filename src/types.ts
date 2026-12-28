@@ -117,6 +117,14 @@ export interface FlintSettings {
   language: 'en' | 'de' | 'fr' | 'ru';
 }
 
+export type ContextScope = 'all' | 'active' | 'open' | 'selected';
+
+export interface ChatCitation {
+  noteId: string;
+  title: string;
+  snippet: string;
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant' | 'system';
@@ -124,6 +132,7 @@ export interface ChatMessage {
   timestamp: number;
   noteContext?: string[];
   webResults?: string;
+  citations?: ChatCitation[];
 }
 
 export interface AIAction {
@@ -148,6 +157,8 @@ export interface AISettings {
   temperature: number;
   systemPrompt: string;
   internetAccess: boolean;
+  contextScope?: ContextScope;
+  selectedContextNoteIds?: string[];
 }
 
 export interface AppState {

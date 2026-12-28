@@ -14,6 +14,8 @@ const DEFAULT_AI_SETTINGS: AISettings = {
   maxContextNotes: 8,
   temperature: 0.7,
   internetAccess: true,
+  contextScope: 'all',
+  selectedContextNoteIds: [],
   systemPrompt: 'You are Flint AI, an intelligent assistant embedded in the Flint note-taking app. You have access to the user\'s notes as your memory. Use this knowledge to provide helpful, contextual answers. When referencing notes, mention them by name. Think carefully based on the connected notes.',
 };
 

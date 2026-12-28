@@ -3,7 +3,7 @@ import { useStore } from '../store';
 import { askFlintAI, PROVIDER_PRESETS, testProviderConnection } from '../services/ollama';
 import { FlintLogo } from './FlintLogo';
 import { X, Send, Trash2, User, Loader2, Settings, Wifi, WifiOff, Globe, Brain, BookOpen, Network, Sparkles, Zap, RefreshCw } from 'lucide-react';
-import type { AIAction, AIProvider } from '../types';
+import type { AIAction, AIProvider, ContextScope } from '../types';
 import { useTranslation } from 'react-i18next';
 
 export function AIChat() {
@@ -17,6 +17,7 @@ export function AIChat() {
   const [models, setModels] = useState<string[]>([]);
   const [refreshing, setRefreshing] = useState(false);
   const [showConfig, setShowConfig] = useState(false);
+  const [showScopePicker, setShowScopePicker] = useState(false);
   const [contextPreview, setContextPreview] = useState<string | null>(null);
   const [memoryStats, setMemoryStats] = useState({ notes: 0, connections: 0, tags: 0 });
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -185,7 +186,7 @@ export function AIChat() {
         if (abortRef.current) return;
         setStreamContent(prev => prev + chunk);
       },
-      (fullContent, webResults, usedOllama, actions) => {
+      (fullContent, webResults, usedOllama, actions, citations) => {
         if (abortRef.current) return;
         const actionSummaries = actions?.length ? applyAIActions(actions) : [];
         const actionSuffix = actionSummaries.length ? '\n\n' + t('ai.changes', { summary: actionSummaries.join('; ') }) : '';
@@ -195,6 +196,7 @@ export function AIChat() {
           content: fullContent + actionSuffix,
           timestamp: Date.now(),
           webResults: usedOllama ? webResults : undefined,
+          citations,
         };
         dispatch({ type: 'ADD_AI_MESSAGE', payload: assistantMsg });
         setIsStreaming(false);
@@ -298,6 +300,82 @@ export function AIChat() {
         <div className="flex items-center gap-1" style={{ fontSize: 9, color: aiSettings.internetAccess ? '#9fc59d' : '#8893a4' }}>
           <Globe size={8} /> {aiSettings.internetAccess ? t('ai.webOn') : t('ai.webOff')}
         </div>
+      </div>
+
+      {/* Context scope selector */}
+      <div style={{
+        padding: '6px 14px', borderBottom: '1px solid var(--border)',
+        background: 'var(--bg-surface)', flexShrink: 0,
+      }}>
+        <div className="flex items-center justify-between gap-2">
+          <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>Context</span>
+          <div className="flex items-center gap-1">
+            {([
+              { id: 'all', label: 'All' },
+              { id: 'active', label: 'Active' },
+              { id: 'open', label: 'Open' },
+              { id: 'selected', label: `Select (${(aiSettings.selectedContextNoteIds || []).length})` },
+            ] as { id: ContextScope; label: string }[]).map(opt => {
+              const active = (aiSettings.contextScope || 'all') === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  onClick={() => {
+                    dispatch({ type: 'UPDATE_AI_SETTINGS', payload: { contextScope: opt.id } });
+                    if (opt.id === 'selected') setShowScopePicker(v => !v);
+                    else setShowScopePicker(false);
+                  }}
+                  style={{
+                    padding: '2px 7px',
+                    fontSize: 10,
+                    borderRadius: 4,
+                    border: `1px solid ${active ? 'var(--accent)' : 'var(--border)'}`,
+                    background: active ? 'var(--bg-elevated)' : 'var(--bg-deep)',
+                    color: active ? 'var(--text)' : 'var(--text-muted)',
+                    cursor: 'pointer',
+                  }}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+        {showScopePicker && (aiSettings.contextScope || 'all') === 'selected' && (
+          <div style={{
+            marginTop: 6,
+            maxHeight: 120,
+            overflowY: 'auto',
+            background: 'var(--bg-deep)',
+            border: '1px solid var(--border)',
+            borderRadius: 6,
+            padding: 6,
+          }}>
+            {notes.length === 0 ? (
+              <div style={{ fontSize: 10, color: 'var(--text-dim)' }}>No notes in vault</div>
+            ) : (
+              notes.map(n => {
+                const selectedIds = aiSettings.selectedContextNoteIds || [];
+                const checked = selectedIds.includes(n.id);
+                return (
+                  <label key={n.id} className="flex items-center gap-2 cursor-pointer" style={{ padding: '2px 4px', fontSize: 11, color: 'var(--text-secondary)' }}>
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => {
+                        const next = checked
+                          ? selectedIds.filter(id => id !== n.id)
+                          : [...selectedIds, n.id];
+                        dispatch({ type: 'UPDATE_AI_SETTINGS', payload: { selectedContextNoteIds: next } });
+                      }}
+                    />
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{n.title}</span>
+                  </label>
+                );
+              })
+            )}
+          </div>
+        )}
       </div>
 
       {/* Config panel */}
