@@ -65,7 +65,9 @@ export async function fetchProviderModels(settings: AISettings): Promise<{ model
   try {
     if (provider === 'gemini') {
       const res = await Promise.race([
-        fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`),
+        fetch('https://generativelanguage.googleapis.com/v1beta/models', {
+          headers: { 'x-goog-api-key': apiKey },
+        }),
         timeout(10000),
       ]) as Response;
       if (!res.ok) return { models: [], error: `Gemini API error (${res.status})` };
@@ -570,9 +572,12 @@ export async function askFlintAI(
       ];
 
       const response = await Promise.race([
-        fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`, {
+        fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
           body: JSON.stringify({
             systemInstruction: { parts: [{ text: systemContent }] },
             contents,
