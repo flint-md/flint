@@ -1,9 +1,9 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { useStore } from '../store';
-import { askFlintAI, fetchOllamaModels, checkOllamaStatus, checkAgentStatus } from '../services/ollama';
+import { askFlintAI, PROVIDER_PRESETS, testProviderConnection } from '../services/ollama';
 import { FlintLogo } from './FlintLogo';
-import { X, Send, Trash2, User, Loader2, Settings, Wifi, Globe, Brain, BookOpen, Network, Sparkles, Zap, Cpu, Server, AlertTriangle } from 'lucide-react';
-import type { AIAction } from '../types';
+import { X, Send, Trash2, User, Loader2, Settings, Wifi, WifiOff, Globe, Brain, BookOpen, Network, Sparkles, Zap, RefreshCw } from 'lucide-react';
+import type { AIAction, AIProvider } from '../types';
 import { useTranslation } from 'react-i18next';
 
 export function AIChat() {
@@ -12,9 +12,10 @@ export function AIChat() {
   const [input, setInput] = useState('');
   const [isStreaming, setIsStreaming] = useState(false);
   const [streamContent, setStreamContent] = useState('');
-  const [agentStatus, setAgentStatus] = useState<'checking' | 'agent-up' | 'agent-down'>('checking');
-  const [ollamaStatus, setOllamaStatus] = useState<'connected' | 'disconnected'>('disconnected');
+  const [connectionStatus, setConnectionStatus] = useState<'checking' | 'connected' | 'disconnected'>('checking');
+  const [connectionError, setConnectionError] = useState<string | null>(null);
   const [models, setModels] = useState<string[]>([]);
+  const [refreshing, setRefreshing] = useState(false);
   const [showConfig, setShowConfig] = useState(false);
   const [contextPreview, setContextPreview] = useState<string | null>(null);
   const [memoryStats, setMemoryStats] = useState({ notes: 0, connections: 0, tags: 0 });
@@ -46,36 +47,36 @@ export function AIChat() {
     setMemoryStats({ notes: notes.length, connections: connections.size, tags });
   }, [notes]);
 
-  // Check agent + Ollama status periodically
+  const runConnectionCheck = useCallback(async () => {
+    setRefreshing(true);
+    setConnectionStatus('checking');
+    const res = await testProviderConnection(aiSettings);
+    setModels(res.models);
+    setConnectionStatus(res.connected ? 'connected' : 'disconnected');
+    setConnectionError(res.error || null);
+    if (res.connected && res.models.length > 0 && (!aiSettings.model || !res.models.includes(aiSettings.model))) {
+      dispatch({ type: 'UPDATE_AI_SETTINGS', payload: { model: res.models[0] } });
+    }
+    setRefreshing(false);
+  }, [aiSettings, dispatch]);
+
+  // Check provider connection and fetch available models
   useEffect(() => {
+    let cancelled = false;
     const check = async () => {
-      const agentUp = await checkAgentStatus();
-      if (agentUp) {
-        setAgentStatus('agent-up');
-        if (aiSettings.provider === 'ollama') {
-          const oStatus = await checkOllamaStatus(aiSettings.ollamaUrl);
-          setOllamaStatus(oStatus);
-          if (oStatus === 'connected') {
-            const fetchedModels = await fetchOllamaModels(aiSettings.ollamaUrl);
-            setModels(fetchedModels);
-            if (fetchedModels.length > 0 && (!aiSettings.model || !fetchedModels.includes(aiSettings.model))) {
-              dispatch({ type: 'UPDATE_AI_SETTINGS', payload: { model: fetchedModels[0] } });
-            }
-          }
-        } else {
-          setOllamaStatus('disconnected');
-          setModels([]);
-        }
-      } else {
-        setAgentStatus('agent-down');
-        setOllamaStatus('disconnected');
-        setModels([]);
+      const res = await testProviderConnection(aiSettings);
+      if (cancelled) return;
+      setModels(res.models);
+      setConnectionStatus(res.connected ? 'connected' : 'disconnected');
+      setConnectionError(res.error || null);
+      if (res.connected && res.models.length > 0 && (!aiSettings.model || !res.models.includes(aiSettings.model))) {
+        dispatch({ type: 'UPDATE_AI_SETTINGS', payload: { model: res.models[0] } });
       }
     };
     check();
-    const interval = setInterval(check, 10000);
-    return () => clearInterval(interval);
-  }, [aiSettings.ollamaUrl, aiSettings.model, aiSettings.provider, dispatch]);
+    const interval = setInterval(check, 15000);
+    return () => { cancelled = true; clearInterval(interval); };
+  }, [aiSettings.provider, aiSettings.ollamaUrl, aiSettings.apiKey, aiSettings.apiBaseUrl, dispatch]);
 
   // Scroll to bottom
   useEffect(() => {
@@ -145,9 +146,13 @@ export function AIChat() {
   };
 
   const activeNote = notes.find(n => n.id === activeNoteId);
-  const isCredentialProvider = aiSettings.provider === 'openai' || aiSettings.provider === 'gemini' || aiSettings.provider === 'openai-compatible';
-  const isApiProvider = isCredentialProvider;
-  const hasApiConfig = !!aiSettings.apiKey && !!aiSettings.model;
+  const preset = PROVIDER_PRESETS[aiSettings.provider] || PROVIDER_PRESETS.ollama;
+  const isApiProvider = preset.requiresKey;
+  const isConfiguredMode = connectionStatus === 'connected' && !!aiSettings.model;
+  const providerName = preset.label;
+  const isOllamaMode = aiSettings.provider === 'ollama' && isConfiguredMode;
+  const isCloudMode = aiSettings.provider !== 'ollama' && isConfiguredMode;
+  const isAgentMode = connectionStatus === 'connected';
 
   const sendMessage = useCallback(async () => {
     const trimmed = input.trim();
@@ -232,80 +237,59 @@ export function AIChat() {
     }
   };
 
-  const isAgentMode = agentStatus === 'agent-up';
-  const isOllamaMode = isAgentMode && aiSettings.provider === 'ollama' && ollamaStatus === 'connected' && !!aiSettings.model;
-  const isCloudMode = isAgentMode && isApiProvider && hasApiConfig;
-  const isConfiguredMode = isOllamaMode || isCloudMode;
-  const providerName = aiSettings.provider === 'openai' ? 'OpenAI' : aiSettings.provider === 'gemini' ? 'Gemini' : aiSettings.provider === 'openai-compatible' ? 'Custom API' : 'Ollama';
-
   return (
     <div style={{
-      width: 392, height: '100%', background: '#171b21',
-      borderLeft: '1px solid #303744', display: 'flex', flexDirection: 'column',
-      boxShadow: 'inset 1px 0 0 rgba(255,255,255,0.03)',
+      width: 392, height: '100%', background: 'var(--bg-surface)',
+      borderLeft: '1px solid var(--border)', display: 'flex', flexDirection: 'column',
+      color: 'var(--text)',
     }}>
       {/* Header */}
       <div style={{
-        padding: '10px 14px', borderBottom: '1px solid #303744',
+        padding: '10px 14px', borderBottom: '1px solid var(--border)',
         display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0,
-        background: 'linear-gradient(180deg, #1d222b, #171b21)',
+        background: 'var(--bg-elevated)',
       }}>
         <div style={{
-          width: 30, height: 30, borderRadius: 8, background: '#232934',
+          width: 30, height: 30, borderRadius: 8, background: 'var(--bg-deep)',
           display: 'flex', alignItems: 'center', justifyContent: 'center',
-          border: '1px solid #394252',
+          border: '1px solid var(--border-light)',
         }}>
           <FlintLogo size={16} />
         </div>
-        <div style={{ flex: 1 }}>
-          <div style={{ fontSize: 12, fontWeight: 600, color: '#d5dbe5' }}>{t('ai.title')}</div>
-          <div className="flex items-center gap-1" style={{ fontSize: 10, color: isConfiguredMode ? '#9fc59d' : isAgentMode ? '#d0b08a' : '#bf8d8d' }}>
-            {isConfiguredMode ? <Wifi size={8} /> : isAgentMode ? <Server size={8} /> : <Cpu size={8} />}
-            {isOllamaMode
-              ? t('ai.statusOllama', { model: aiSettings.model })
-              : isCloudMode
-              ? t('ai.statusCloud', { provider: providerName, model: aiSettings.model })
-              : isAgentMode
-              ? t('ai.statusAgentNotConfigured', { provider: providerName })
-              : t('ai.statusBrowser')
-            }
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text)' }}>{t('ai.title')}</div>
+          <div className="flex items-center gap-1" style={{ fontSize: 10, color: isConfiguredMode ? '#5a5' : 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {isConfiguredMode ? <Wifi size={9} /> : <WifiOff size={9} />}
+            {isConfiguredMode
+              ? `${providerName} - ${aiSettings.model}`
+              : connectionStatus === 'checking'
+              ? 'Checking connection...'
+              : `${providerName} - Disconnected`}
           </div>
         </div>
+        <button onClick={runConnectionCheck} title="Refresh connection and models"
+          style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', display: 'flex', padding: 4 }}>
+          <RefreshCw size={13} className={refreshing ? 'animate-spin' : ''} />
+        </button>
         <button onClick={() => setShowConfig(!showConfig)} title={t('ai.settings')}
-          style={{ background: 'none', border: 'none', color: showConfig ? '#c6cfdb' : '#758091', cursor: 'pointer', display: 'flex', padding: 4 }}>
+          style={{ background: 'none', border: 'none', color: showConfig ? 'var(--text)' : 'var(--text-muted)', cursor: 'pointer', display: 'flex', padding: 4 }}>
           <Settings size={14} />
         </button>
         <button onClick={() => dispatch({ type: 'TOGGLE_AI_CHAT' })} title={t('ai.aiClose')}
-          style={{ background: 'none', border: 'none', color: '#758091', cursor: 'pointer', display: 'flex', padding: 4 }}>
+          style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', display: 'flex', padding: 4 }}>
           <X size={14} />
         </button>
       </div>
 
-      {/* Agent status banner */}
-      {agentStatus === 'agent-down' && (
-        <div style={{
-          padding: '8px 14px', borderBottom: '1px solid #303744', background: '#2a2320',
-          flexShrink: 0,
-        }}>
-          <div className="flex items-center gap-2" style={{ fontSize: 10, color: '#deb998' }}>
-            <AlertTriangle size={10} />
-            <span>{t('ai.agentOffline')}</span>
-          </div>
-          <div style={{ fontSize: 9, color: '#d9c1a5', marginTop: 4, background: '#1e1815', padding: '4px 6px', borderRadius: 4, border: '1px solid #5c4837' }}>
-            {t('ai.agentOfflineHelp')}
-          </div>
-        </div>
-      )}
-
       {/* Memory stats */}
       <div style={{
-        padding: '6px 14px', borderBottom: '1px solid #303744',
-        display: 'flex', gap: 12, background: '#14181e', flexShrink: 0,
+        padding: '6px 14px', borderBottom: '1px solid var(--border)',
+        display: 'flex', gap: 12, background: 'var(--bg-base)', flexShrink: 0,
       }}>
-        <div className="flex items-center gap-1" style={{ fontSize: 9, color: '#8893a4' }}>
+        <div className="flex items-center gap-1" style={{ fontSize: 9, color: 'var(--text-muted)' }}>
           <Brain size={8} /> {memoryStats.notes} {t('ai.notes')}
         </div>
-        <div className="flex items-center gap-1" style={{ fontSize: 9, color: '#8893a4' }}>
+        <div className="flex items-center gap-1" style={{ fontSize: 9, color: 'var(--text-muted)' }}>
           <Network size={8} /> {memoryStats.connections} {t('ai.links')}
         </div>
         <div className="flex items-center gap-1" style={{ fontSize: 9, color: '#8893a4' }}>
@@ -318,23 +302,25 @@ export function AIChat() {
 
       {/* Config panel */}
       {showConfig && (
-        <div style={{ padding: 12, borderBottom: '1px solid #303744', background: '#171b21', flexShrink: 0 }}>
-          <div style={{ fontSize: 10, color: '#96a1b2', marginBottom: 8, padding: '4px 8px', background: '#1e232b', borderRadius: 4, border: '1px solid #303744' }}>
-            {isOllamaMode
-              ? t('ai.statusAgentOllama', { model: aiSettings.model })
-              : isCloudMode
-              ? t('ai.statusAgentCloud', { provider: providerName, model: aiSettings.model })
-              : isAgentMode
-              ? isApiProvider
-                ? t('ai.statusAgentRunningApi', { provider: providerName })
-                : t('ai.statusAgentRunningNoOllama')
-              : t('ai.statusAgentOffline')}
+        <div style={{ padding: 12, borderBottom: '1px solid var(--border)', background: 'var(--bg-base)', flexShrink: 0 }}>
+          <div style={{ fontSize: 10, color: connectionStatus === 'connected' ? '#5a5' : 'var(--text-secondary)', marginBottom: 8, padding: '5px 8px', background: 'var(--bg-deep)', borderRadius: 4, border: '1px solid var(--border)' }}>
+            {connectionStatus === 'connected'
+              ? `Connected to ${providerName} (${models.length} models)`
+              : connectionError || `Disconnected from ${providerName}`}
           </div>
           <ConfigField label={t('ai.provider')}>
             <select value={aiSettings.provider}
-              onChange={e => dispatch({ type: 'UPDATE_AI_SETTINGS', payload: { provider: e.target.value as 'ollama' } })}
+              onChange={e => {
+                const next = e.target.value as AIProvider;
+                dispatch({
+                  type: 'UPDATE_AI_SETTINGS',
+                  payload: { provider: next, apiBaseUrl: PROVIDER_PRESETS[next].defaultBaseUrl, model: '' },
+                });
+              }}
               style={{ ...inputStyle, fontSize: 11 }}>
-              <option value="ollama">{t('common.ollamaLocal')}</option>
+              {(Object.keys(PROVIDER_PRESETS) as AIProvider[]).map(key => (
+                <option key={key} value={key}>{PROVIDER_PRESETS[key].label}</option>
+              ))}
             </select>
           </ConfigField>
           {aiSettings.provider === 'ollama' && (
@@ -348,26 +334,31 @@ export function AIChat() {
             <ConfigField label={t('ai.apiKey')}>
               <input type="password" value={aiSettings.apiKey}
                 onChange={e => dispatch({ type: 'UPDATE_AI_SETTINGS', payload: { apiKey: e.target.value } })}
-                placeholder={aiSettings.provider === 'openai' ? 'sk-...' : aiSettings.provider === 'gemini' ? 'AIza...' : t('ai.providerApiKeyPlaceholder')}
+                placeholder={aiSettings.provider === 'openai' ? 'sk-...' : aiSettings.provider === 'gemini' ? 'AIza...' : aiSettings.provider === 'openrouter' ? 'sk-or-...' : aiSettings.provider === 'nvidia-nim' ? 'nvapi-...' : t('ai.providerApiKeyPlaceholder')}
                 style={{ ...inputStyle, fontSize: 11 }} />
             </ConfigField>
           )}
-          {aiSettings.provider === 'openai-compatible' && (
+          {(preset.needsBaseUrl || aiSettings.provider === 'openrouter' || aiSettings.provider === 'nvidia-nim' || aiSettings.provider === 'openai') && (
             <ConfigField label={t('ai.apiBase')}>
-              <input type="text" value={aiSettings.apiBaseUrl}
+              <input type="text" value={aiSettings.apiBaseUrl || preset.defaultBaseUrl}
                 onChange={e => dispatch({ type: 'UPDATE_AI_SETTINGS', payload: { apiBaseUrl: e.target.value } })}
-                placeholder="https://api.provider.com/v1"
+                placeholder={preset.defaultBaseUrl || 'https://api.provider.com/v1'}
                 style={{ ...inputStyle, fontSize: 11 }} />
             </ConfigField>
           )}
           <ConfigField label={t('ai.model')}>
-            <select value={aiSettings.model}
-              onChange={e => dispatch({ type: 'UPDATE_AI_SETTINGS', payload: { model: e.target.value } })}
-              style={{ ...inputStyle, fontSize: 11 }}>
-              {models.length === 0
-                ? <option value="">{t('common.noModelsFound')}</option>
-                : models.map(m => <option key={m} value={m}>{m}</option>)}
-            </select>
+            {models.length > 0 ? (
+              <select value={aiSettings.model}
+                onChange={e => dispatch({ type: 'UPDATE_AI_SETTINGS', payload: { model: e.target.value } })}
+                style={{ ...inputStyle, fontSize: 11 }}>
+                {models.map(m => <option key={m} value={m}>{m}</option>)}
+              </select>
+            ) : (
+              <input type="text" value={aiSettings.model}
+                onChange={e => dispatch({ type: 'UPDATE_AI_SETTINGS', payload: { model: e.target.value } })}
+                placeholder={t('common.noModelsFound')}
+                style={{ ...inputStyle, fontSize: 11 }} />
+            )}
           </ConfigField>
           <ConfigField label={t('ai.context')}>
             <input type="range" min={2} max={20} value={aiSettings.maxContextNotes}
@@ -569,15 +560,15 @@ export function AIChat() {
       </div>
 
       {/* Active note indicator */}
-      <div style={{ padding: '5px 14px', borderTop: '1px solid #1a1a1a', flexShrink: 0, background: '#050505' }}>
-        <div style={{ fontSize: 9, color: '#333', display: 'flex', alignItems: 'center', gap: 6 }}>
+      <div style={{ padding: '5px 14px', borderTop: '1px solid var(--border)', flexShrink: 0, background: 'var(--bg-base)' }}>
+        <div style={{ fontSize: 9, color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: 6 }}>
           {activeNote && (
             <span className="flex items-center gap-1">
               <BookOpen size={8} /> {activeNote.title}
             </span>
           )}
           {aiSettings.internetAccess && (
-            <span className="flex items-center gap-1" style={{ color: '#345' }}>
+            <span className="flex items-center gap-1" style={{ color: 'var(--accent)' }}>
               <Globe size={8} /> {t('ai.internetOn')}
             </span>
           )}
@@ -585,7 +576,7 @@ export function AIChat() {
       </div>
 
       {/* Input area - ALWAYS enabled */}
-      <div style={{ padding: '10px 14px', borderTop: '1px solid #1a1a1a', flexShrink: 0, background: '#060606' }}>
+      <div style={{ padding: '10px 14px', borderTop: '1px solid var(--border)', flexShrink: 0, background: 'var(--bg-surface)' }}>
         <div style={{ display: 'flex', gap: 6, alignItems: 'flex-end' }}>
           <textarea
             ref={inputRef}
@@ -597,14 +588,12 @@ export function AIChat() {
                 ? t('ai.placeholderOllama')
                 : isCloudMode
                 ? t('ai.placeholderCloud', { provider: providerName })
-                : isAgentMode
-                ? t('ai.placeholderAgent')
-                : t('ai.placeholderBrowser')
+                : `Configure ${providerName} in Settings to chat...`
             }
             rows={2}
             style={{
-              flex: 1, background: '#0a0a0a', border: '1px solid #1a1a1a', borderRadius: 6,
-              padding: '8px 10px', color: '#aaa', fontSize: 12, resize: 'none',
+              flex: 1, background: 'var(--bg-deep)', border: '1px solid var(--border)', borderRadius: 6,
+              padding: '8px 10px', color: 'var(--text)', fontSize: 12, resize: 'none',
               outline: 'none', fontFamily: 'inherit', lineHeight: 1.4,
             }}
           />
@@ -691,14 +680,14 @@ function ConfigField({ label, children }: { label: string; children: React.React
 }
 
 const inputStyle: React.CSSProperties = {
-  width: '100%', background: '#0a0a0a', border: '1px solid #1a1a1a',
-  borderRadius: 4, padding: '5px 8px', color: '#aaa', outline: 'none',
+  width: '100%', background: 'var(--bg-deep)', border: '1px solid var(--border)',
+  borderRadius: 4, padding: '5px 8px', color: 'var(--text)', outline: 'none',
   fontFamily: 'inherit',
 };
 
 const sendBtnStyle: React.CSSProperties = {
-  width: 32, height: 32, borderRadius: 6, background: '#111',
-  border: '1px solid #1a1a1a', color: '#666', cursor: 'pointer',
+  width: 32, height: 32, borderRadius: 6, background: 'var(--bg-elevated)',
+  border: '1px solid var(--border)', color: 'var(--text-secondary)', cursor: 'pointer',
   display: 'flex', alignItems: 'center', justifyContent: 'center',
   transition: 'all 0.15s', flexShrink: 0,
 };
