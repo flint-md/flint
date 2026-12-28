@@ -135,7 +135,7 @@ export interface AIAction {
   content?: string;
 }
 
-export type AIProvider = 'ollama' | 'openai' | 'gemini' | 'openai-compatible';
+export type AIProvider = 'ollama' | 'openrouter' | 'nvidia-nim' | 'openai' | 'gemini' | 'openai-compatible';
 
 export interface AISettings {
   provider: AIProvider;

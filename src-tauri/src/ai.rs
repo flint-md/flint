@@ -91,25 +91,27 @@ fn normalize_ollama_url(url: Option<&str>) -> String {
     }
 }
 
+pub fn resolve_provider_base_url(
+    provider: &str,
+    api_base_url: Option<&str>,
+) -> Result<String, String> {
+    let raw = api_base_url.unwrap_or("").trim();
+    if !raw.is_empty() {
+        return Ok(raw.trim_end_matches('/').to_string());
+    }
+    match provider {
+        "openai" => Ok("https://api.openai.com/v1".to_string()),
+        "openrouter" => Ok("https://openrouter.ai/api/v1".to_string()),
+        "nvidia-nim" => Ok("https://integrate.api.nvidia.com/v1".to_string()),
+        _ => Err("API base URL is required for openai-compatible provider".to_string()),
+    }
+}
+
 pub fn resolve_openai_base_url(
     provider: &str,
     api_base_url: Option<&str>,
 ) -> Result<String, String> {
-    let base = if provider == "openai" {
-        let raw = api_base_url.unwrap_or("").trim();
-        if raw.is_empty() {
-            "https://api.openai.com/v1".to_string()
-        } else {
-            raw.trim_end_matches('/').to_string()
-        }
-    } else {
-        let raw = api_base_url.unwrap_or("").trim();
-        if raw.is_empty() {
-            return Err("API base URL is required for openai-compatible provider".to_string());
-        }
-        raw.trim_end_matches('/').to_string()
-    };
-
+    let base = resolve_provider_base_url(provider, api_base_url)?;
     if base.ends_with("/chat/completions") {
         Ok(base)
     } else {
@@ -641,44 +643,87 @@ pub async fn ai_models(
         return Ok(call_ollama_tags(&url).await.unwrap_or_default());
     }
 
-    if prov == "openai" || prov == "openai-compatible" {
+    if prov == "gemini" {
         let key = api_key.unwrap_or_default();
         if key.trim().is_empty() {
-            return Ok(Vec::new());
+            return Err("Gemini API key is required to list models".to_string());
         }
-        let base = if prov == "openai" && api_base_url.as_deref().unwrap_or("").trim().is_empty() {
-            "https://api.openai.com/v1"
+        let client = http_client(15)?;
+        let resp = client
+            .get(format!(
+                "https://generativelanguage.googleapis.com/v1beta/models?key={}",
+                key.trim()
+            ))
+            .send()
+            .await
+            .map_err(|e| format!("Failed to reach Gemini API: {}", e))?;
+        if !resp.status().is_success() {
+            return Err(format!("Gemini API error ({})", resp.status()));
+        }
+        let data: Value = resp
+            .json()
+            .await
+            .map_err(|e| format!("Invalid Gemini models response: {}", e))?;
+        let mut models: Vec<String> = data
+            .get("models")
+            .and_then(|m| m.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter(|m| {
+                        m.get("supportedGenerationMethods")
+                            .and_then(|s| s.as_array())
+                            .map(|methods| methods.iter().any(|v| v.as_str() == Some("generateContent")))
+                            .unwrap_or(true)
+                    })
+                    .filter_map(|m| m.get("name").and_then(|n| n.as_str()))
+                    .map(|name| name.strip_prefix("models/").unwrap_or(name).to_string())
+                    .collect()
+            })
+            .unwrap_or_default();
+        models.sort();
+        return Ok(models);
+    }
+
+    if prov == "openai"
+        || prov == "openrouter"
+        || prov == "nvidia-nim"
+        || prov == "openai-compatible"
+    {
+        let key = api_key.unwrap_or_default();
+        if key.trim().is_empty() {
+            return Err("API key is required to list models".to_string());
+        }
+        let base = resolve_provider_base_url(&prov, api_base_url.as_deref())?;
+        let models_url = if base.ends_with("/chat/completions") {
+            format!("{}/models", base.trim_end_matches("/chat/completions"))
         } else {
-            api_base_url.as_deref().unwrap_or("").trim()
-        }
-        .trim_end_matches('/');
-        if base.is_empty() {
-            return Ok(Vec::new());
-        }
-        let client = http_client(10)?;
-        if let Ok(resp) = client
-            .get(format!("{}/models", base))
+            format!("{}/models", base)
+        };
+        let client = http_client(15)?;
+        let resp = client
+            .get(models_url)
             .bearer_auth(key.trim())
             .send()
             .await
-        {
-            if resp.status().is_success() {
-                if let Ok(data) = resp.json::<Value>().await {
-                    let models = data
-                        .get("data")
-                        .and_then(|d| d.as_array())
-                        .map(|arr| {
-                            arr.iter()
-                                .filter_map(|m| {
-                                    m.get("id").and_then(|id| id.as_str()).map(String::from)
-                                })
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    return Ok(models);
-                }
-            }
+            .map_err(|e| format!("Failed to fetch models: {}", e))?;
+        if !resp.status().is_success() {
+            return Err(format!("Provider returned HTTP {}", resp.status()));
         }
+        let data: Value = resp
+            .json()
+            .await
+            .map_err(|e| format!("Invalid models response: {}", e))?;
+        let mut models: Vec<String> = data
+            .get("data")
+            .and_then(|d| d.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|m| m.get("id").and_then(|id| id.as_str()).map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default();
+        models.sort();
+        return Ok(models);
     }
 
     Ok(Vec::new())
