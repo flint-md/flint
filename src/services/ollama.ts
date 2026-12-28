@@ -1,8 +1,122 @@
-import type { Note, AIAction, AISettings } from '../types';
+import type { Note, AIAction, AISettings, AIProvider } from '../types';
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { isTauri } from './platform';
 
 const DEFAULT_OLLAMA = 'http://127.0.0.1:11434';
+
+export const PROVIDER_PRESETS: Record<AIProvider, {
+  label: string;
+  defaultBaseUrl: string;
+  requiresKey: boolean;
+  needsBaseUrl: boolean;
+}> = {
+  ollama: { label: 'Ollama (Local)', defaultBaseUrl: DEFAULT_OLLAMA, requiresKey: false, needsBaseUrl: false },
+  openrouter: { label: 'OpenRouter', defaultBaseUrl: 'https://openrouter.ai/api/v1', requiresKey: true, needsBaseUrl: false },
+  'nvidia-nim': { label: 'NVIDIA NIM', defaultBaseUrl: 'https://integrate.api.nvidia.com/v1', requiresKey: true, needsBaseUrl: false },
+  openai: { label: 'OpenAI', defaultBaseUrl: 'https://api.openai.com/v1', requiresKey: true, needsBaseUrl: false },
+  gemini: { label: 'Google Gemini', defaultBaseUrl: 'https://generativelanguage.googleapis.com/v1beta', requiresKey: true, needsBaseUrl: false },
+  'openai-compatible': { label: 'OpenAI-Compatible API', defaultBaseUrl: '', requiresKey: true, needsBaseUrl: true },
+};
+
+export function resolveProviderBaseUrl(settings: AISettings): string {
+  const custom = (settings.apiBaseUrl || '').trim().replace(/\/+$/, '');
+  if (custom) return custom;
+  return PROVIDER_PRESETS[settings.provider]?.defaultBaseUrl || '';
+}
+
+export async function fetchProviderModels(settings: AISettings): Promise<{ models: string[]; error?: string }> {
+  const provider = settings.provider;
+  if (provider === 'ollama') {
+    const models = await fetchOllamaModels(settings.ollamaUrl);
+    if (models.length === 0) {
+      const status = await checkOllamaStatus(settings.ollamaUrl);
+      if (status === 'disconnected') {
+        return { models: [], error: `Cannot connect to Ollama at ${settings.ollamaUrl || DEFAULT_OLLAMA}` };
+      }
+    }
+    return { models };
+  }
+
+  const apiKey = (settings.apiKey || '').trim();
+  if (!apiKey) {
+    return { models: [], error: 'API key is required' };
+  }
+
+  const baseUrl = resolveProviderBaseUrl(settings);
+  if (!baseUrl && provider === 'openai-compatible') {
+    return { models: [], error: 'API base URL is required' };
+  }
+
+  if (isTauri()) {
+    try {
+      const models = await invoke<string[]>('ai_models', {
+        provider,
+        ollamaUrl: settings.ollamaUrl || DEFAULT_OLLAMA,
+        apiKey,
+        apiBaseUrl: baseUrl,
+      });
+      return { models };
+    } catch (err) {
+      return { models: [], error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  try {
+    if (provider === 'gemini') {
+      const res = await Promise.race([
+        fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`),
+        timeout(10000),
+      ]) as Response;
+      if (!res.ok) return { models: [], error: `Gemini API error (${res.status})` };
+      const data = await res.json();
+      const models = ((data.models || []) as Array<{ name?: string; supportedGenerationMethods?: string[] }>)
+        .filter(m => !m.supportedGenerationMethods || m.supportedGenerationMethods.includes('generateContent'))
+        .map(m => (m.name || '').replace(/^models\//, ''))
+        .filter(Boolean)
+        .sort();
+      return { models };
+    }
+
+    const modelsUrl = baseUrl.endsWith('/chat/completions')
+      ? `${baseUrl.replace(/\/chat\/completions$/, '')}/models`
+      : `${baseUrl}/models`;
+
+    const res = await Promise.race([
+      fetch(modelsUrl, {
+        headers: { Authorization: `Bearer ${apiKey}` },
+      }),
+      timeout(10000),
+    ]) as Response;
+
+    if (!res.ok) return { models: [], error: `Provider returned HTTP ${res.status}` };
+    const data = await res.json();
+    const models = ((data.data || []) as Array<{ id?: string }>)
+      .map(m => m.id || '')
+      .filter(Boolean)
+      .sort();
+    return { models };
+  } catch (err) {
+    return { models: [], error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+export async function testProviderConnection(settings: AISettings): Promise<{ connected: boolean; models: string[]; error?: string }> {
+  if (settings.provider === 'ollama') {
+    const status = await checkOllamaStatus(settings.ollamaUrl);
+    if (status !== 'connected') {
+      return { connected: false, models: [], error: `Cannot connect to Ollama at ${settings.ollamaUrl || DEFAULT_OLLAMA}` };
+    }
+    const models = await fetchOllamaModels(settings.ollamaUrl);
+    return { connected: true, models };
+  }
+
+  const res = await fetchProviderModels(settings);
+  return {
+    connected: !res.error && res.models.length > 0,
+    models: res.models,
+    error: res.error,
+  };
+}
 
 function timeout(ms: number) {
   return new Promise<never>((_, reject) =>
