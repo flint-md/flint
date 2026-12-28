@@ -831,7 +831,7 @@ pub async fn ai_chat(
             )
             .await
         }
-        "openai" | "openai-compatible" => {
+        "openai" | "openrouter" | "nvidia-nim" | "openai-compatible" => {
             if api_key.is_empty() {
                 Err("Missing API key".to_string())
             } else {

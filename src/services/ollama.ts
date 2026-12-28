@@ -422,5 +422,176 @@ export async function askFlintAI(
     }
   }
 
+  // Direct External API in browser mode
+  if (
+    settings.provider === 'openrouter' ||
+    settings.provider === 'nvidia-nim' ||
+    settings.provider === 'openai' ||
+    settings.provider === 'openai-compatible'
+  ) {
+    const apiKey = (settings.apiKey || '').trim();
+    if (!apiKey) {
+      onError(`API key is required for ${PROVIDER_PRESETS[settings.provider].label}.`);
+      return;
+    }
+    const model = settings.model.trim();
+    if (!model) {
+      onError(`Please select a model for ${PROVIDER_PRESETS[settings.provider].label}.`);
+      return;
+    }
+    const baseUrl = resolveProviderBaseUrl(settings);
+    if (!baseUrl) {
+      onError('API base URL is required for OpenAI-Compatible provider.');
+      return;
+    }
+    const endpoint = baseUrl.endsWith('/chat/completions') ? baseUrl : `${baseUrl}/chat/completions`;
+
+    try {
+      const memoryLines = buildMemoryContext(notes, activeNoteId, userQuery, settings.maxContextNotes, openNoteIds);
+      const systemContent = `${settings.systemPrompt}\n\n${memoryLines}`;
+      const messages = [
+        { role: 'system', content: systemContent },
+        ...chatHistory.filter(h => h.content.trim()).slice(-8).map(h => ({ role: h.role, content: h.content })),
+        { role: 'user', content: userQuery },
+      ];
+
+      const response = await Promise.race([
+        fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${apiKey}`,
+          },
+          body: JSON.stringify({
+            model,
+            messages,
+            stream: true,
+            temperature: settings.temperature,
+            max_tokens: settings.maxOutputTokens || 512,
+          }),
+        }),
+        timeout(120000),
+      ]) as Response;
+
+      if (!response.ok) {
+        const errText = await response.text().catch(() => `HTTP ${response.status}`);
+        onError(`${PROVIDER_PRESETS[settings.provider].label} error (${response.status}): ${errText.slice(0, 300)}`);
+        return;
+      }
+
+      const reader = response.body?.getReader();
+      if (!reader) {
+        const json = await response.json().catch(() => null);
+        const text = json?.choices?.[0]?.message?.content || '';
+        if (text) {
+          onChunk(text);
+          onDone(text, undefined, true);
+          return;
+        }
+        onError('Empty response from provider.');
+        return;
+      }
+
+      const decoder = new TextDecoder();
+      let sseBuffer = '';
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        sseBuffer += decoder.decode(value, { stream: true });
+        const lines = sseBuffer.split('\n');
+        sseBuffer = lines.pop() || '';
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith('data:')) continue;
+          const payload = trimmed.slice(5).trim();
+          if (payload === '[DONE]') {
+            onDone(fullContent, undefined, true);
+            return;
+          }
+          try {
+            const parsed = JSON.parse(payload);
+            const delta = parsed.choices?.[0]?.delta?.content || parsed.choices?.[0]?.message?.content || '';
+            if (delta) {
+              fullContent += delta;
+              onChunk(delta);
+            }
+          } catch { /* skip partial SSE json */ }
+        }
+      }
+
+      if (fullContent) {
+        onDone(fullContent, undefined, true);
+        return;
+      }
+      onError('Empty response from provider.');
+      return;
+    } catch (err) {
+      onError(`${PROVIDER_PRESETS[settings.provider].label} request failed: ${err instanceof Error ? err.message : String(err)}`);
+      return;
+    }
+  }
+
+  if (settings.provider === 'gemini') {
+    const apiKey = (settings.apiKey || '').trim();
+    if (!apiKey) {
+      onError('API key is required for Google Gemini.');
+      return;
+    }
+    const model = settings.model.trim();
+    if (!model) {
+      onError('Please select a Gemini model.');
+      return;
+    }
+
+    try {
+      const memoryLines = buildMemoryContext(notes, activeNoteId, userQuery, settings.maxContextNotes, openNoteIds);
+      const systemContent = `${settings.systemPrompt}\n\n${memoryLines}`;
+      const contents = [
+        ...chatHistory.filter(h => h.content.trim()).slice(-8).map(h => ({
+          role: h.role === 'assistant' ? 'model' : 'user',
+          parts: [{ text: h.content }],
+        })),
+        { role: 'user', parts: [{ text: userQuery }] },
+      ];
+
+      const response = await Promise.race([
+        fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemContent }] },
+            contents,
+            generationConfig: {
+              temperature: settings.temperature,
+              maxOutputTokens: settings.maxOutputTokens || 512,
+            },
+          }),
+        }),
+        timeout(120000),
+      ]) as Response;
+
+      if (!response.ok) {
+        const errText = await response.text().catch(() => `HTTP ${response.status}`);
+        onError(`Gemini API error (${response.status}): ${errText.slice(0, 300)}`);
+        return;
+      }
+
+      const data = await response.json();
+      const parts = (data.candidates?.[0]?.content?.parts || []) as Array<{ text?: string }>;
+      const text = parts.map(p => p.text || '').join('\n').trim();
+      if (!text) {
+        onError('Gemini API returned an empty response.');
+        return;
+      }
+      onChunk(text);
+      onDone(text, undefined, true);
+      return;
+    } catch (err) {
+      onError(`Gemini request failed: ${err instanceof Error ? err.message : String(err)}`);
+      return;
+    }
+  }
+
   onError(`Provider "${settings.provider}" is not configured or supported in browser mode yet.`);
 }
