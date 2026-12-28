@@ -6,14 +6,22 @@ on:
       - main
       - rust-rewrite
     paths:
+      - 'src/**'
       - 'src-tauri/**'
+      - 'index.html'
+      - 'package.json'
+      - 'vite.config.ts'
       - '.github/workflows/ci.yml'
   push:
     branches:
       - main
       - rust-rewrite
     paths:
+      - 'src/**'
       - 'src-tauri/**'
+      - 'index.html'
+      - 'package.json'
+      - 'vite.config.ts'
       - '.github/workflows/ci.yml'
 
 permissions:

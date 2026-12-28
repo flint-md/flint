@@ -384,15 +384,19 @@ try_binary_install() {
   release_json="$(curl -fsSL -H "User-Agent: Flint-Installer" "$api_url" 2>/dev/null || true)"
   [ -n "$release_json" ] || return 1
 
-  local latest_tag published_at version_key tar_url appimage_url
+  local latest_tag published_at asset_updated_at version_key tar_url appimage_url
   latest_tag="$(printf "%s" "$release_json" | grep -o '"tag_name": *"[^"]*"' | head -n 1 | cut -d '"' -f 4 || true)"
   published_at="$(printf "%s" "$release_json" | grep -o '"published_at": *"[^"]*"' | head -n 1 | cut -d '"' -f 4 || true)"
+  asset_updated_at="$(printf "%s" "$release_json" | grep -o '"updated_at": *"[^"]*"' | head -n 1 | cut -d '"' -f 4 || true)"
   tar_url="$(printf "%s" "$release_json" | grep -o '"browser_download_url": *"[^"]*flint-linux-x64\.tar\.gz"' | head -n 1 | cut -d '"' -f 4 || true)"
   appimage_url="$(printf "%s" "$release_json" | grep -o '"browser_download_url": *"[^"]*\.AppImage"' | head -n 1 | cut -d '"' -f 4 || true)"
 
   version_key="$latest_tag"
-  if [ "$latest_tag" = "rolling-main" ] && [ -n "$published_at" ]; then
-    version_key="rolling-main-${published_at}"
+  if [ "$latest_tag" = "rolling-main" ]; then
+    local stamp="${asset_updated_at:-$published_at}"
+    if [ -n "$stamp" ]; then
+      version_key="rolling-main-${stamp}"
+    fi
   fi
 
   local current_version=""
