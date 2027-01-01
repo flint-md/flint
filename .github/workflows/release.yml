@@ -69,7 +69,7 @@ jobs:
           Compress-Archive -Path src-tauri/target/release/flint.exe -DestinationPath dist_release/Flint-win-x64.zip -Force
 
       - name: Release files to GitHub
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         if: startsWith(github.ref, 'refs/tags/')
         with:
           files: |
