@@ -104,7 +104,7 @@ jobs:
 
       - name: Publish rolling-main pre-release
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: rolling-main
           target_commitish: main
