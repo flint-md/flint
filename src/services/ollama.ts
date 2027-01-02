@@ -253,7 +253,81 @@ export function buildMemoryContext(
   return lines.join('\n');
 }
 
-// Main Chat Function - 3-Level Fallback
+function extractThinkTags(input: string): { thinking: string; content: string } {
+  const thinkingParts: string[] = [];
+  const contentParts: string[] = [];
+  let rest = input;
+
+  while (true) {
+    const openIdx = rest.indexOf('<think>');
+    if (openIdx === -1) break;
+    if (openIdx > 0) contentParts.push(rest.slice(0, openIdx));
+    const afterOpen = rest.slice(openIdx + '<think>'.length);
+    const closeIdx = afterOpen.indexOf('</think>');
+    if (closeIdx === -1) {
+      const thought = afterOpen.trim();
+      if (thought) thinkingParts.push(thought);
+      rest = '';
+      break;
+    }
+    const thought = afterOpen.slice(0, closeIdx).trim();
+    if (thought) thinkingParts.push(thought);
+    rest = afterOpen.slice(closeIdx + '</think>'.length);
+  }
+
+  if (rest) contentParts.push(rest);
+  return {
+    thinking: thinkingParts.join('\n\n').trim(),
+    content: contentParts.join('').trim(),
+  };
+}
+
+function normalizeGeminiContents(
+  history: { role: string; content: string }[],
+  query: string,
+): Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }> {
+  const normalized: Array<{ role: 'user' | 'model'; text: string }> = [];
+  for (const h of history.slice(-10)) {
+    const text = h.content.trim();
+    if (!text) continue;
+    const role: 'user' | 'model' = h.role === 'assistant' || h.role === 'model' ? 'model' : 'user';
+    if (normalized.length === 0 && role === 'model') continue;
+    const last = normalized[normalized.length - 1];
+    if (last && last.role === role) {
+      last.text += `\n\n${text}`;
+    } else {
+      normalized.push({ role, text });
+    }
+  }
+  const q = query.trim();
+  const last = normalized[normalized.length - 1];
+  if (last && last.role === 'user') {
+    last.text += `\n\n${q}`;
+  } else {
+    normalized.push({ role: 'user', text: q });
+  }
+  return normalized.map(item => ({ role: item.role, parts: [{ text: item.text }] }));
+}
+
+function valueToText(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value)) {
+    return value
+      .map(part => {
+        if (typeof part === 'string') return part;
+        if (part && typeof part === 'object' && 'text' in part) {
+          return typeof (part as { text?: unknown }).text === 'string'
+            ? (part as { text: string }).text
+            : '';
+        }
+        return '';
+      })
+      .join('');
+  }
+  return '';
+}
+
+// Main Chat Function
 
 export async function askFlintAI(
   userQuery: string,
@@ -263,8 +337,17 @@ export async function askFlintAI(
   settings: AISettings,
   chatHistory: { role: string; content: string }[],
   onChunk: (chunk: string) => void,
-  onDone: (fullContent: string, webResults?: string, usedOllama?: boolean, actions?: AIAction[], citations?: ChatCitation[]) => void,
+  onDone: (
+    fullContent: string,
+    webResults?: string,
+    usedOllama?: boolean,
+    actions?: AIAction[],
+    citations?: ChatCitation[],
+    thinking?: string,
+  ) => void,
   onError: (err: string) => void,
+  onThinking?: (chunk: string) => void,
+  signal?: AbortSignal,
 ): Promise<void> {
 
   const scopedNotes = filterNotesByScope(
@@ -299,7 +382,6 @@ export async function askFlintAI(
       ollamaUrl: settings.ollamaUrl || DEFAULT_OLLAMA,
       apiKey: settings.apiKey,
       apiBaseUrl: settings.apiBaseUrl,
-      maxOutputTokens: settings.maxOutputTokens,
       temperature: settings.temperature,
       maxContextNotes: settings.maxContextNotes,
       internetAccess: settings.internetAccess,
@@ -307,17 +389,25 @@ export async function askFlintAI(
     },
     history: chatHistory,
     openNoteIds,
+    ragContext: rag.contextText,
   };
 
   let fullContent = '';
+  let fullThinking = '';
 
-  // ── Level 0: Native Rust AI inside Tauri ───────────────
+  // Level 0: Native Rust AI inside Tauri
   if (isTauri()) {
     try {
       let streamedAny = false;
+      let streamedThinking = false;
       const onEvent = new Channel<{ event: string; data?: { content?: string } }>();
       onEvent.onmessage = (msg) => {
-        if (msg.event === 'chunk' && msg.data?.content) {
+        if (signal?.aborted) return;
+        if (msg.event === 'thinking' && msg.data?.content) {
+          streamedThinking = true;
+          fullThinking += msg.data.content;
+          onThinking?.(msg.data.content);
+        } else if (msg.event === 'chunk' && msg.data?.content) {
           streamedAny = true;
           fullContent += msg.data.content;
           onChunk(msg.data.content);
@@ -326,14 +416,22 @@ export async function askFlintAI(
 
       const res = await invoke<{
         content: string;
+        thinking?: string;
         usedOllama: boolean;
         actions?: AIAction[];
         error?: string;
       }>('ai_chat', { request: body, onEvent });
 
-      if (res.error && !res.content && !streamedAny) {
+      if (signal?.aborted) return;
+
+      if (res.error && !res.content && !res.thinking && !streamedAny && !streamedThinking) {
         onError(res.error);
         return;
+      }
+
+      const finalThinking = (res.thinking || fullThinking || '').trim() || undefined;
+      if (!streamedThinking && finalThinking) {
+        onThinking?.(finalThinking);
       }
 
       const text = res.content || fullContent;
@@ -341,9 +439,10 @@ export async function askFlintAI(
         fullContent = text;
         onChunk(text);
       }
-      onDone(text, undefined, res.usedOllama, res.actions, rag.citations);
+      onDone(text, undefined, res.usedOllama, res.actions, rag.citations, finalThinking);
       return;
     } catch (tauriErr) {
+      if (signal?.aborted) return;
       const msg = tauriErr instanceof Error ? tauriErr.message : String(tauriErr);
       onError(msg);
       return;
@@ -369,7 +468,7 @@ export async function askFlintAI(
 
       const messages = [
         { role: 'system', content: systemContent },
-        ...chatHistory.filter(h => h.content.trim()).slice(-8).map(h => ({ role: h.role, content: h.content })),
+        ...chatHistory.filter(h => h.content.trim()).slice(-10).map(h => ({ role: h.role, content: h.content })),
         { role: 'user', content: userQuery },
       ];
 
@@ -377,6 +476,7 @@ export async function askFlintAI(
         fetch(`${ollamaUrl}/api/chat`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          signal,
           body: JSON.stringify({
             model: selectedModel,
             messages,
@@ -384,11 +484,10 @@ export async function askFlintAI(
             options: {
               temperature: settings.temperature,
               num_ctx: 8192,
-              num_predict: settings.maxOutputTokens || 512,
             },
           }),
         }),
-        timeout(120000),
+        timeout(180000),
       ]) as Response;
 
       if (!response.ok) {
@@ -400,36 +499,47 @@ export async function askFlintAI(
       if (!reader) throw new Error('No response stream from Ollama');
 
       const decoder = new TextDecoder();
+      let buffer = '';
 
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
 
-        const text = decoder.decode(value, { stream: true });
-        const lines = text.split('\n').filter(l => l.trim());
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() || '';
 
         for (const line of lines) {
+          if (!line.trim()) continue;
           try {
             const data = JSON.parse(line);
+            const thought = data.message?.thinking || '';
+            if (thought) {
+              fullThinking += thought;
+              onThinking?.(thought);
+            }
             const content = data.message?.content || '';
             if (content) {
               fullContent += content;
               onChunk(content);
             }
-            if (data.done) {
-              onDone(fullContent, undefined, true, undefined, rag.citations);
-              return;
-            }
           } catch { /* skip partial JSON line */ }
         }
       }
 
-      if (fullContent) {
-        onDone(fullContent, undefined, true, undefined, rag.citations);
+      if (!fullThinking && fullContent.includes('<think>')) {
+        const parsed = extractThinkTags(fullContent);
+        fullThinking = parsed.thinking;
+        fullContent = parsed.content;
+      }
+
+      if (fullContent || fullThinking) {
+        onDone(fullContent.trim(), undefined, true, undefined, rag.citations, fullThinking.trim() || undefined);
         return;
       }
       throw new Error('Empty response from Ollama');
     } catch (ollamaErr) {
+      if (signal?.aborted || (ollamaErr instanceof DOMException && ollamaErr.name === 'AbortError')) return;
       const msg = ollamaErr instanceof Error ? ollamaErr.message : String(ollamaErr);
       if (msg.toLowerCase().includes('not found')) {
         onError(`Model "${selectedModel}" not found. Run: ollama pull ${selectedModel}`);
@@ -468,27 +578,51 @@ export async function askFlintAI(
       const systemContent = `${settings.systemPrompt}\n\n${rag.contextText}`;
       const messages = [
         { role: 'system', content: systemContent },
-        ...chatHistory.filter(h => h.content.trim()).slice(-8).map(h => ({ role: h.role, content: h.content })),
+        ...chatHistory.filter(h => h.content.trim()).slice(-10).map(h => ({ role: h.role, content: h.content })),
         { role: 'user', content: userQuery },
       ];
 
-      const response = await Promise.race([
+      const payload: Record<string, unknown> = {
+        model,
+        messages,
+        stream: true,
+        temperature: settings.temperature,
+      };
+
+      let response = await Promise.race([
         fetch(endpoint, {
           method: 'POST',
+          signal,
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${apiKey}`,
           },
-          body: JSON.stringify({
-            model,
-            messages,
-            stream: true,
-            temperature: settings.temperature,
-            max_tokens: settings.maxOutputTokens || 512,
-          }),
+          body: JSON.stringify(payload),
         }),
-        timeout(120000),
+        timeout(180000),
       ]) as Response;
+
+      if (response.status === 400) {
+        const errText = await response.text().catch(() => '');
+        if (errText.toLowerCase().includes('temperature')) {
+          delete payload.temperature;
+          response = await Promise.race([
+            fetch(endpoint, {
+              method: 'POST',
+              signal,
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${apiKey}`,
+              },
+              body: JSON.stringify(payload),
+            }),
+            timeout(180000),
+          ]) as Response;
+        } else {
+          onError(`${PROVIDER_PRESETS[settings.provider].label} error (400): ${errText.slice(0, 300)}`);
+          return;
+        }
+      }
 
       if (!response.ok) {
         const errText = await response.text().catch(() => `HTTP ${response.status}`);
@@ -496,21 +630,37 @@ export async function askFlintAI(
         return;
       }
 
-      const reader = response.body?.getReader();
+      const contentType = (response.headers.get('content-type') || '').toLowerCase();
+      const reader = contentType.includes('text/event-stream') ? response.body?.getReader() : null;
       if (!reader) {
         const json = await response.json().catch(() => null);
-        const text = json?.choices?.[0]?.message?.content || '';
-        if (text) {
-          onChunk(text);
-          onDone(text, undefined, true, undefined, rag.citations);
+        const choice = json?.choices?.[0];
+        const msg = choice?.message || choice?.delta || {};
+        let text = valueToText(msg.content);
+        let thought = valueToText(msg.reasoning_content ?? msg.reasoning);
+        if (!thought && text.includes('<think>')) {
+          const parsed = extractThinkTags(text);
+          thought = parsed.thinking;
+          text = parsed.content;
+        }
+        if (thought) onThinking?.(thought);
+        if (text) onChunk(text);
+        if (text.trim() || thought.trim()) {
+          onDone(text.trim(), undefined, true, undefined, rag.citations, thought.trim() || undefined);
           return;
         }
-        onError('Empty response from provider.');
+        const finishReason = choice?.finish_reason;
+        onError(
+          finishReason
+            ? `Provider returned an empty response (finish_reason: ${finishReason}).`
+            : 'Empty response from provider.',
+        );
         return;
       }
 
       const decoder = new TextDecoder();
       let sseBuffer = '';
+      let finishReason = '';
 
       while (true) {
         const { done, value } = await reader.read();
@@ -521,14 +671,23 @@ export async function askFlintAI(
         for (const line of lines) {
           const trimmed = line.trim();
           if (!trimmed.startsWith('data:')) continue;
-          const payload = trimmed.slice(5).trim();
-          if (payload === '[DONE]') {
-            onDone(fullContent, undefined, true, undefined, rag.citations);
-            return;
-          }
+          const payloadStr = trimmed.slice(5).trim();
+          if (payloadStr === '[DONE]') break;
           try {
-            const parsed = JSON.parse(payload);
-            const delta = parsed.choices?.[0]?.delta?.content || parsed.choices?.[0]?.message?.content || '';
+            const parsed = JSON.parse(payloadStr);
+            if (parsed.error?.message) {
+              onError(parsed.error.message);
+              return;
+            }
+            const choice = parsed.choices?.[0];
+            if (choice?.finish_reason) finishReason = choice.finish_reason;
+            const container = choice?.delta || choice?.message || {};
+            const thought = valueToText(container.reasoning_content ?? container.reasoning);
+            const delta = valueToText(container.content);
+            if (thought) {
+              fullThinking += thought;
+              onThinking?.(thought);
+            }
             if (delta) {
               fullContent += delta;
               onChunk(delta);
@@ -537,13 +696,24 @@ export async function askFlintAI(
         }
       }
 
-      if (fullContent) {
-        onDone(fullContent, undefined, true, undefined, rag.citations);
+      if (!fullThinking && fullContent.includes('<think>')) {
+        const parsed = extractThinkTags(fullContent);
+        fullThinking = parsed.thinking;
+        fullContent = parsed.content;
+      }
+
+      if (fullContent.trim() || fullThinking.trim()) {
+        onDone(fullContent.trim(), undefined, true, undefined, rag.citations, fullThinking.trim() || undefined);
         return;
       }
-      onError('Empty response from provider.');
+      onError(
+        finishReason
+          ? `Provider returned an empty response (finish_reason: ${finishReason}).`
+          : 'Empty response from provider.',
+      );
       return;
     } catch (err) {
+      if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) return;
       onError(`${PROVIDER_PRESETS[settings.provider].label} request failed: ${err instanceof Error ? err.message : String(err)}`);
       return;
     }
@@ -555,25 +725,16 @@ export async function askFlintAI(
       onError('API key is required for Google Gemini.');
       return;
     }
-    const model = settings.model.trim();
-    if (!model) {
-      onError('Please select a Gemini model.');
-      return;
-    }
+    const model = settings.model.trim() || 'gemini-2.5-flash';
 
     try {
       const systemContent = `${settings.systemPrompt}\n\n${rag.contextText}`;
-      const contents = [
-        ...chatHistory.filter(h => h.content.trim()).slice(-8).map(h => ({
-          role: h.role === 'assistant' ? 'model' : 'user',
-          parts: [{ text: h.content }],
-        })),
-        { role: 'user', parts: [{ text: userQuery }] },
-      ];
+      const contents = normalizeGeminiContents(chatHistory, userQuery);
 
       const response = await Promise.race([
-        fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+        fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`, {
           method: 'POST',
+          signal,
           headers: {
             'Content-Type': 'application/json',
             'x-goog-api-key': apiKey,
@@ -583,11 +744,10 @@ export async function askFlintAI(
             contents,
             generationConfig: {
               temperature: settings.temperature,
-              maxOutputTokens: settings.maxOutputTokens || 512,
             },
           }),
         }),
-        timeout(120000),
+        timeout(180000),
       ]) as Response;
 
       if (!response.ok) {
@@ -596,17 +756,70 @@ export async function askFlintAI(
         return;
       }
 
-      const data = await response.json();
-      const parts = (data.candidates?.[0]?.content?.parts || []) as Array<{ text?: string }>;
-      const text = parts.map(p => p.text || '').join('\n').trim();
-      if (!text) {
-        onError('Gemini API returned an empty response.');
+      const contentType = (response.headers.get('content-type') || '').toLowerCase();
+      const reader = contentType.includes('text/event-stream') ? response.body?.getReader() : null;
+      let lastReason = '';
+
+      if (reader) {
+        const decoder = new TextDecoder();
+        let sseBuffer = '';
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          sseBuffer += decoder.decode(value, { stream: true });
+          const lines = sseBuffer.split('\n');
+          sseBuffer = lines.pop() || '';
+          for (const line of lines) {
+            const trimmed = line.trim();
+            if (!trimmed.startsWith('data:')) continue;
+            const payloadStr = trimmed.slice(5).trim();
+            if (payloadStr === '[DONE]') break;
+            try {
+              const data = JSON.parse(payloadStr);
+              const reason = data.promptFeedback?.blockReason || data.candidates?.[0]?.finishReason;
+              if (reason) lastReason = reason;
+              const parts = (data.candidates?.[0]?.content?.parts || []) as Array<{ text?: string; thought?: boolean }>;
+              for (const part of parts) {
+                if (!part.text) continue;
+                if (part.thought) {
+                  fullThinking += part.text;
+                  onThinking?.(part.text);
+                } else {
+                  fullContent += part.text;
+                  onChunk(part.text);
+                }
+              }
+            } catch { /* skip partial SSE chunk */ }
+          }
+        }
+      } else {
+        const data = await response.json();
+        lastReason = data.promptFeedback?.blockReason || data.candidates?.[0]?.finishReason || '';
+        const parts = (data.candidates?.[0]?.content?.parts || []) as Array<{ text?: string; thought?: boolean }>;
+        for (const part of parts) {
+          if (!part.text) continue;
+          if (part.thought) {
+            fullThinking += part.text;
+            onThinking?.(part.text);
+          } else {
+            fullContent += part.text;
+            onChunk(part.text);
+          }
+        }
+      }
+
+      if (!fullContent.trim() && !fullThinking.trim()) {
+        onError(
+          lastReason
+            ? `Gemini API returned an empty response (reason: ${lastReason}).`
+            : 'Gemini API returned an empty response.',
+        );
         return;
       }
-      onChunk(text);
-      onDone(text, undefined, true, undefined, rag.citations);
+      onDone(fullContent.trim(), undefined, true, undefined, rag.citations, fullThinking.trim() || undefined);
       return;
     } catch (err) {
+      if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) return;
       onError(`Gemini request failed: ${err instanceof Error ? err.message : String(err)}`);
       return;
     }
