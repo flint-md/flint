@@ -643,9 +643,8 @@ async fn call_openai_compatible(
                                         });
                                     }
                                     if !c.is_empty() {
-                                        let _ = channel.send(ChatStreamEvent::Chunk {
-                                            content: c.clone(),
-                                        });
+                                        let _ = channel
+                                            .send(ChatStreamEvent::Chunk { content: c.clone() });
                                     }
                                     return Ok((c, raw_t));
                                 }
