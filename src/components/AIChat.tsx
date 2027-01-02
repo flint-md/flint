@@ -3,7 +3,7 @@ import { useStore } from '../store';
 import { askFlintAI, PROVIDER_PRESETS, testProviderConnection } from '../services/ollama';
 import { FlintLogo } from './FlintLogo';
 import { ThemedSelect } from './ThemedSelect';
-import { X, Send, Trash2, User, Loader2, Settings, Wifi, WifiOff, Globe, Brain, BookOpen, Network, Sparkles, Zap, RefreshCw, ChevronDown, ChevronRight, Copy, Check, RotateCcw, AlertCircle } from 'lucide-react';
+import { X, Send, Trash2, User, Loader2, Settings, Wifi, WifiOff, Globe, Brain, BookOpen, Network, Sparkles, Zap, RefreshCw, ChevronDown, ChevronRight, Copy, Check, RotateCcw, AlertCircle, Square } from 'lucide-react';
 import type { AIAction, AIProvider, ContextScope } from '../types';
 import { useTranslation } from 'react-i18next';
 
@@ -334,10 +334,10 @@ export function AIChat() {
         <div className="flex items-center gap-1" style={{ fontSize: 9, color: 'var(--text-muted)' }}>
           <Network size={8} /> {memoryStats.connections} {t('ai.links')}
         </div>
-        <div className="flex items-center gap-1" style={{ fontSize: 9, color: '#8893a4' }}>
+        <div className="flex items-center gap-1" style={{ fontSize: 9, color: 'var(--text-muted)' }}>
           <Sparkles size={8} /> {memoryStats.tags} {t('ai.tags')}
         </div>
-        <div className="flex items-center gap-1" style={{ fontSize: 9, color: aiSettings.internetAccess ? '#9fc59d' : '#8893a4' }}>
+        <div className="flex items-center gap-1" style={{ fontSize: 9, color: aiSettings.internetAccess ? 'var(--accent)' : 'var(--text-muted)' }}>
           <Globe size={8} /> {aiSettings.internetAccess ? t('ai.webOn') : t('ai.webOff')}
         </div>
       </div>
@@ -486,29 +486,29 @@ export function AIChat() {
           <ConfigField label={t('ai.context')}>
             <input type="range" min={2} max={20} value={aiSettings.maxContextNotes}
               onChange={e => dispatch({ type: 'UPDATE_AI_SETTINGS', payload: { maxContextNotes: parseInt(e.target.value) } })}
-              style={{ flex: 1, accentColor: '#666' }} />
-            <span style={{ fontSize: 10, color: '#555', width: 20, textAlign: 'right' }}>{aiSettings.maxContextNotes}</span>
+              style={{ flex: 1, accentColor: 'var(--accent)' }} />
+            <span style={{ fontSize: 10, color: 'var(--text-muted)', width: 20, textAlign: 'right' }}>{aiSettings.maxContextNotes}</span>
           </ConfigField>
           <ConfigField label={t('ai.temperature')}>
             <input type="range" min={0} max={200} value={Math.round(aiSettings.temperature * 100)}
               onChange={e => dispatch({ type: 'UPDATE_AI_SETTINGS', payload: { temperature: parseInt(e.target.value) / 100 } })}
-              style={{ flex: 1, accentColor: '#666' }} />
-            <span style={{ fontSize: 10, color: '#555', width: 30, textAlign: 'right' }}>{aiSettings.temperature.toFixed(2)}</span>
+              style={{ flex: 1, accentColor: 'var(--accent)' }} />
+            <span style={{ fontSize: 10, color: 'var(--text-muted)', width: 30, textAlign: 'right' }}>{aiSettings.temperature.toFixed(2)}</span>
           </ConfigField>
           <ConfigField label={t('ai.internet')}>
             <div onClick={() => dispatch({ type: 'UPDATE_AI_SETTINGS', payload: { internetAccess: !aiSettings.internetAccess } })}
               style={{
                 width: 36, height: 20, borderRadius: 10, cursor: 'pointer',
-                background: aiSettings.internetAccess ? '#3a5a3a' : '#1a1a1a', position: 'relative',
-                transition: 'background 0.2s', border: `1px solid ${aiSettings.internetAccess ? '#4a6a4a' : '#222'}`,
+                background: aiSettings.internetAccess ? 'var(--accent)' : 'var(--bg-deep)', position: 'relative',
+                transition: 'background 0.2s', border: `1px solid ${aiSettings.internetAccess ? 'var(--accent)' : 'var(--border)'}`,
               }}>
               <div style={{
-                width: 14, height: 14, borderRadius: 7, background: aiSettings.internetAccess ? '#8c8' : '#444',
+                width: 14, height: 14, borderRadius: 7, background: aiSettings.internetAccess ? '#ffffff' : 'var(--text-muted)',
                 position: 'absolute', top: 2, left: aiSettings.internetAccess ? 18 : 2,
                 transition: 'all 0.2s',
               }} />
             </div>
-            <span style={{ fontSize: 10, color: aiSettings.internetAccess ? '#6a6' : '#555' }}>
+            <span style={{ fontSize: 10, color: aiSettings.internetAccess ? 'var(--accent)' : 'var(--text-muted)' }}>
               {aiSettings.internetAccess ? t('ai.enabled') : t('ai.disabled')}
             </span>
           </ConfigField>
@@ -517,17 +517,17 @@ export function AIChat() {
 
       {/* Context preview */}
       {contextPreview && (
-        <div style={{ padding: 10, borderBottom: '1px solid #1a1a1a', background: '#030303', maxHeight: 200, overflowY: 'auto', flexShrink: 0 }}>
+        <div style={{ padding: 10, borderBottom: '1px solid var(--border)', background: 'var(--bg-deep)', maxHeight: 200, overflowY: 'auto', flexShrink: 0 }}>
           <div className="flex items-center justify-between" style={{ marginBottom: 6 }}>
-            <span style={{ fontSize: 10, fontWeight: 600, color: '#666' }}>
+            <span style={{ fontSize: 10, fontWeight: 600, color: 'var(--text-secondary)' }}>
               <Brain size={10} style={{ display: 'inline', marginRight: 4 }} />
               {t('ai.aiMemory', { chars: contextPreview.length.toLocaleString() })}
             </span>
-            <button onClick={() => setContextPreview(null)} style={{ background: 'none', border: 'none', color: '#444', cursor: 'pointer' }}>
+            <button onClick={() => setContextPreview(null)} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}>
               <X size={10} />
             </button>
           </div>
-          <pre style={{ fontSize: 9, color: '#444', whiteSpace: 'pre-wrap', lineHeight: 1.4, fontFamily: 'monospace' }}>
+          <pre style={{ fontSize: 9, color: 'var(--text-muted)', whiteSpace: 'pre-wrap', lineHeight: 1.4, fontFamily: 'monospace' }}>
             {contextPreview}
           </pre>
         </div>
@@ -538,14 +538,14 @@ export function AIChat() {
         {aiMessages.length === 0 && !isStreaming && (
           <div style={{ textAlign: 'center', padding: '24px 10px' }}>
             <div style={{
-              width: 48, height: 48, borderRadius: 14, background: '#0f0f0f',
+              width: 48, height: 48, borderRadius: 14, background: 'var(--bg-elevated)',
               display: 'flex', alignItems: 'center', justifyContent: 'center',
-              margin: '0 auto 14px', border: '1px solid #222',
+              margin: '0 auto 14px', border: '1px solid var(--border-light)',
             }}>
               <FlintLogo size={24} />
             </div>
-            <div style={{ fontSize: 14, fontWeight: 600, color: '#777', marginBottom: 6 }}>{t('ai.title')}</div>
-            <div style={{ fontSize: 11, color: '#444', lineHeight: 1.6, maxWidth: 260, margin: '0 auto 4px' }}>
+            <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--text)', marginBottom: 6 }}>{t('ai.title')}</div>
+            <div style={{ fontSize: 11, color: 'var(--text-muted)', lineHeight: 1.6, maxWidth: 260, margin: '0 auto 4px' }}>
               {isOllamaMode
                 ? t('ai.emptyOllama', { model: aiSettings.model, count: notes.length })
                 : isCloudMode
@@ -556,16 +556,16 @@ export function AIChat() {
                   : t('ai.emptyAgentNoModel')
                 : t('ai.emptyBrowser')}
             </div>
-            <div className="flex items-center justify-center gap-3" style={{ fontSize: 9, color: '#333', marginBottom: 16 }}>
+            <div className="flex items-center justify-center gap-3" style={{ fontSize: 9, color: 'var(--text-dim)', marginBottom: 16 }}>
               <span>{memoryStats.notes} {t('ai.notes')}</span>
               <span>{memoryStats.connections} {t('ai.links')}</span>
               {aiSettings.internetAccess && <span>{t('common.web')}</span>}
             </div>
             {activeNote && (
               <div style={{
-                fontSize: 10, color: '#444', padding: '6px 10px',
-                background: '#0a0a0a', borderRadius: 6,
-                border: '1px solid #1a1a1a', marginBottom: 12,
+                fontSize: 10, color: 'var(--text-secondary)', padding: '6px 10px',
+                background: 'var(--bg-base)', borderRadius: 6,
+                border: '1px solid var(--border)', marginBottom: 12,
               }}>
                 {t('ai.activeNote', { title: activeNote.title })}
               </div>
@@ -580,12 +580,12 @@ export function AIChat() {
               ].map(q => (
                 <button key={q} onClick={() => { setInput(q); inputRef.current?.focus(); }}
                   style={{
-                    padding: '8px 12px', background: '#0a0a0a', border: '1px solid #1a1a1a',
-                    borderRadius: 6, color: '#555', cursor: 'pointer', fontSize: 11, textAlign: 'left',
+                    padding: '8px 12px', background: 'var(--bg-base)', border: '1px solid var(--border)',
+                    borderRadius: 6, color: 'var(--text-secondary)', cursor: 'pointer', fontSize: 11, textAlign: 'left',
                     transition: 'all 0.15s',
                   }}
-                  onMouseEnter={e => { e.currentTarget.style.background = '#111'; e.currentTarget.style.color = '#888'; }}
-                  onMouseLeave={e => { e.currentTarget.style.background = '#0a0a0a'; e.currentTarget.style.color = '#555'; }}>
+                  onMouseEnter={e => { e.currentTarget.style.background = 'var(--bg-hover)'; e.currentTarget.style.color = 'var(--text)'; e.currentTarget.style.borderColor = 'var(--border-light)'; }}
+                  onMouseLeave={e => { e.currentTarget.style.background = 'var(--bg-base)'; e.currentTarget.style.color = 'var(--text-secondary)'; e.currentTarget.style.borderColor = 'var(--border)'; }}>
                   {q}
                 </button>
               ))}
@@ -597,22 +597,22 @@ export function AIChat() {
           <div key={msg.id} style={{ marginBottom: 14 }}>
             <div className="flex items-center gap-2" style={{ marginBottom: 4 }}>
               {msg.role === 'user' ? (
-                <div style={{ width: 18, height: 18, borderRadius: 4, background: '#141414', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                  <User size={10} style={{ color: '#555' }} />
+                <div style={{ width: 18, height: 18, borderRadius: 4, background: 'var(--bg-elevated)', border: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  <User size={10} style={{ color: 'var(--text-secondary)' }} />
                 </div>
               ) : (
-                <div style={{ width: 18, height: 18, borderRadius: 4, background: '#111', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <div style={{ width: 18, height: 18, borderRadius: 4, background: 'var(--bg-elevated)', border: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                   {msg.isError ? <AlertCircle size={10} style={{ color: '#e06c75' }} /> : <FlintLogo size={10} />}
                 </div>
               )}
-              <span style={{ fontSize: 10, color: msg.isError ? '#e06c75' : '#444', fontWeight: 500 }}>
+              <span style={{ fontSize: 10, color: msg.isError ? '#e06c75' : 'var(--text-secondary)', fontWeight: 500 }}>
                 {msg.role === 'user' ? t('ai.you') : msg.isError ? 'Error' : t('ai.title')}
               </span>
-              <span style={{ fontSize: 9, color: '#222' }}>
+              <span style={{ fontSize: 9, color: 'var(--text-dim)' }}>
                 {new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
               </span>
               {msg.webResults && (
-                <span className="flex items-center gap-1" style={{ fontSize: 9, color: '#465' }}>
+                <span className="flex items-center gap-1" style={{ fontSize: 9, color: 'var(--accent)' }}>
                   <Globe size={8} /> {t('ai.webBadge')}
                 </span>
               )}
@@ -689,11 +689,11 @@ export function AIChat() {
         {isStreaming && (streamContent || streamThinking) && (
           <div style={{ marginBottom: 14 }}>
             <div className="flex items-center gap-2" style={{ marginBottom: 4 }}>
-              <div style={{ width: 18, height: 18, borderRadius: 4, background: '#111', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <div style={{ width: 18, height: 18, borderRadius: 4, background: 'var(--bg-elevated)', border: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                 <FlintLogo size={10} />
               </div>
-              <span style={{ fontSize: 10, color: '#444', fontWeight: 500 }}>{t('ai.title')}</span>
-              <Loader2 size={9} className="animate-spin" style={{ color: '#444' }} />
+              <span style={{ fontSize: 10, color: 'var(--text-secondary)', fontWeight: 500 }}>{t('ai.title')}</span>
+              <Loader2 size={9} className="animate-spin" style={{ color: 'var(--text-muted)' }} />
             </div>
             <div style={{
               padding: '10px 14px', borderRadius: 8, fontSize: 12, lineHeight: 1.7,
@@ -701,7 +701,7 @@ export function AIChat() {
             }}>
               {streamThinking && <ThinkingBlock text={streamThinking} isLive={!streamContent} />}
               {streamContent && <MessageContent text={streamContent} />}
-              <span style={{ display: 'inline-block', width: 6, height: 14, background: '#555', marginLeft: 2, animation: 'blink 1s infinite', verticalAlign: 'text-bottom' }} />
+              <span style={{ display: 'inline-block', width: 6, height: 14, background: 'var(--accent)', marginLeft: 2, animation: 'blink 1s infinite', verticalAlign: 'text-bottom' }} />
             </div>
           </div>
         )}
@@ -709,15 +709,15 @@ export function AIChat() {
         {isStreaming && !streamContent && !streamThinking && (
           <div style={{ marginBottom: 14 }}>
             <div className="flex items-center gap-2" style={{ marginBottom: 4 }}>
-              <div style={{ width: 18, height: 18, borderRadius: 4, background: '#111', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <div style={{ width: 18, height: 18, borderRadius: 4, background: 'var(--bg-elevated)', border: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                 <FlintLogo size={10} />
               </div>
-              <span style={{ fontSize: 10, color: '#444', fontWeight: 500 }}>{t('ai.title')}</span>
+              <span style={{ fontSize: 10, color: 'var(--text-secondary)', fontWeight: 500 }}>{t('ai.title')}</span>
             </div>
-            <div style={{ padding: '10px 14px', borderRadius: 8, background: '#0a0a0a', border: '1px solid #141414' }}>
+            <div style={{ padding: '10px 14px', borderRadius: 8, background: 'var(--bg-base)', border: '1px solid var(--border)' }}>
               <div className="flex items-center gap-3">
-                <Loader2 size={12} className="animate-spin" style={{ color: '#444' }} />
-                <span style={{ fontSize: 11, color: '#444' }}>
+                <Loader2 size={12} className="animate-spin" style={{ color: 'var(--accent)' }} />
+                <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
                   <Zap size={9} style={{ display: 'inline', marginRight: 4 }} />
                   {isOllamaMode
                     ? t('ai.thinkingModel', { model: aiSettings.model })
@@ -776,21 +776,22 @@ export function AIChat() {
           <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
             {isStreaming ? (
               <button onClick={stopGeneration} title={t('ai.stop')}
-                style={{ ...sendBtnStyle, background: '#1a0808', color: '#844' }}>
-                <Loader2 size={14} />
+                style={{ ...sendBtnStyle, background: 'rgba(224, 108, 117, 0.14)', borderColor: 'rgba(224, 108, 117, 0.4)', color: '#e06c75' }}>
+                <Square size={11} />
               </button>
             ) : (
               <button onClick={sendMessage} title={t('ai.send')}
                 disabled={!input.trim()}
                 style={{
                   ...sendBtnStyle,
-                  opacity: !input.trim() ? 0.3 : 1,
+                  opacity: !input.trim() ? 0.35 : 1,
+                  cursor: !input.trim() ? 'not-allowed' : 'pointer',
                 }}>
                 <Send size={14} />
               </button>
             )}
             <button onClick={() => dispatch({ type: 'CLEAR_AI_MESSAGES' })} title={t('ai.clearChat')}
-              style={{ ...sendBtnStyle, color: '#444' }}>
+              style={{ ...sendBtnStyle, color: 'var(--text-muted)' }}>
               <Trash2 size={12} />
             </button>
           </div>
@@ -970,13 +971,13 @@ function RichText({ text }: { text: string }) {
     <span>
       {parts.map((part, i) => {
         if (part.startsWith('<<BOLD>>')) {
-          return <strong key={i} style={{ color: '#ccc' }}>{part.replace(/<<BOLD>>|<\/BOLD>>/g, '')}</strong>;
+          return <strong key={i} style={{ color: 'var(--text)', fontWeight: 600 }}>{part.replace(/<<BOLD>>|<\/BOLD>>/g, '')}</strong>;
         }
         if (part.startsWith('<<CODE>>')) {
-          return <code key={i} style={{ background: '#181818', padding: '1px 4px', borderRadius: 3, fontSize: 11, color: '#888' }}>{part.replace(/<<CODE>>|<\/CODE>>/g, '')}</code>;
+          return <code key={i} style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border)', padding: '1px 4px', borderRadius: 3, fontSize: 11, color: 'var(--text-secondary)' }}>{part.replace(/<<CODE>>|<\/CODE>>/g, '')}</code>;
         }
         if (part.startsWith('<<LINK>>')) {
-          return <span key={i} style={{ color: '#888', textDecoration: 'underline' }}>{part.replace(/<<LINK>>|<\/LINK>>/g, '')}</span>;
+          return <span key={i} style={{ color: 'var(--accent)', textDecoration: 'underline' }}>{part.replace(/<<LINK>>|<\/LINK>>/g, '')}</span>;
         }
         return <span key={i}>{part}</span>;
       })}
@@ -987,7 +988,7 @@ function RichText({ text }: { text: string }) {
 function ConfigField({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
-      <span style={{ fontSize: 10, color: '#555', width: 70, flexShrink: 0 }}>{label}</span>
+      <span style={{ fontSize: 10, color: 'var(--text-secondary)', width: 70, flexShrink: 0 }}>{label}</span>
       <div style={{ flex: 1, display: 'flex', alignItems: 'center', gap: 6 }}>{children}</div>
     </div>
   );
