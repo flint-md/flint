@@ -242,6 +242,7 @@ pub fn extract_openai_choice_parts(choice: &Value) -> (String, String) {
     let thinking = container
         .get("reasoning_content")
         .or_else(|| container.get("reasoning"))
+        .or_else(|| container.get("reasoning_details"))
         .map(value_to_text)
         .unwrap_or_default();
 
@@ -1332,6 +1333,16 @@ pub async fn ai_chat(
                         used_ollama: false,
                         actions: None,
                         error: Some("Provider returned an empty response.".to_string()),
+                    })
+                } else if trimmed.is_empty() {
+                    // Model only returned reasoning/thinking; surface it as the answer
+                    // instead of leaving an empty bubble.
+                    Ok(ChatResponse {
+                        content: thinking_opt.unwrap_or_default(),
+                        thinking: None,
+                        used_ollama: true,
+                        actions: None,
+                        error: None,
                     })
                 } else {
                     Ok(ChatResponse {

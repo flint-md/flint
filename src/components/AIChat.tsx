@@ -206,8 +206,8 @@ export function AIChat() {
         const assistantMsg = {
           id: Math.random().toString(36).slice(2) + Date.now().toString(36),
           role: 'assistant' as const,
-          content: finalBody || (thinking ? 'The model returned reasoning without a final answer.' : ''),
-          thinking,
+          content: finalBody || thinking || '',
+          thinking: finalBody ? thinking : undefined,
           timestamp: Date.now(),
           webResults: usedOllama ? webResults : undefined,
           citations,
