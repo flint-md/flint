@@ -753,6 +753,41 @@ export function AIChat() {
 
       {/* Input area - ALWAYS enabled */}
       <div style={{ padding: '10px 14px', borderTop: '1px solid var(--border)', flexShrink: 0, background: 'var(--bg-surface)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 }}>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            {models.length > 0 ? (
+              <ThemedSelect
+                value={aiSettings.model}
+                ariaLabel={t('ai.model')}
+                fontSize={10}
+                onChange={val => dispatch({ type: 'UPDATE_AI_SETTINGS', payload: { model: val } })}
+                options={models.map(m => ({ value: m, label: m }))}
+              />
+            ) : (
+              <button
+                onClick={() => setShowConfig(true)}
+                className="flex items-center gap-1 cursor-pointer"
+                style={{
+                  background: 'var(--bg-deep)',
+                  border: '1px solid var(--border)',
+                  borderRadius: 4,
+                  padding: '4px 8px',
+                  fontSize: 10,
+                  color: 'var(--text-muted)',
+                  maxWidth: '100%',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                <span>{aiSettings.model || 'Select model...'}</span>
+              </button>
+            )}
+          </div>
+          <span style={{ fontSize: 9, color: 'var(--text-dim)', flexShrink: 0 }}>
+            {providerName}
+          </span>
+        </div>
         <div style={{ display: 'flex', gap: 6, alignItems: 'flex-end' }}>
           <textarea
             ref={inputRef}

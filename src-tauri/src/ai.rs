@@ -612,6 +612,52 @@ async fn call_openai_compatible(
         }
 
         if full_content.trim().is_empty() && full_thinking.trim().is_empty() {
+            // Some reasoning/VL models (e.g. NVIDIA NIM Nemotron) occasionally close SSE
+            // without emitting text; retry once with stream: false.
+            let mut fallback_payload = payload.clone();
+            if let Some(obj) = fallback_payload.as_object_mut() {
+                obj.insert("stream".to_string(), json!(false));
+            }
+            if let Ok(fallback_resp) = client
+                .post(&endpoint)
+                .bearer_auth(api_key)
+                .json(&fallback_payload)
+                .send()
+                .await
+            {
+                if fallback_resp.status().is_success() {
+                    if let Ok(body_text) = fallback_resp.text().await {
+                        if let Ok(data) = serde_json::from_str::<Value>(&body_text) {
+                            if let Some(choice) = data.get("choices").and_then(|c| c.get(0)) {
+                                let (raw_c, mut raw_t) = extract_openai_choice_parts(choice);
+                                let mut c = raw_c;
+                                if raw_t.is_empty() && c.contains("<think>") {
+                                    let (tag_t, clean_c) = extract_think_tags(&c);
+                                    raw_t = tag_t;
+                                    c = clean_c;
+                                }
+                                if !c.trim().is_empty() || !raw_t.trim().is_empty() {
+                                    if !raw_t.is_empty() {
+                                        let _ = channel.send(ChatStreamEvent::Thinking {
+                                            content: raw_t.clone(),
+                                        });
+                                    }
+                                    if !c.is_empty() {
+                                        let _ = channel
+                                            .send(ChatStreamEvent::Chunk { content: c.clone() });
+                                    }
+                                    return Ok((c, raw_t));
+                                }
+                                if let Some(fr) =
+                                    choice.get("finish_reason").and_then(|v| v.as_str())
+                                {
+                                    finish_reason = Some(fr.to_string());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             if let Some(fr) = finish_reason {
                 return Err(format!(
                     "Provider returned an empty response (finish_reason: {}).",

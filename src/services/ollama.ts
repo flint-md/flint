@@ -714,6 +714,43 @@ export async function askFlintAI(
         onDone(finalText, undefined, true, undefined, rag.citations, finalThought);
         return;
       }
+
+      // Retry once with stream: false when a provider closes SSE with no text.
+      const fallbackRes = await Promise.race([
+        fetch(endpoint, {
+          method: 'POST',
+          signal,
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${apiKey}`,
+          },
+          body: JSON.stringify({ ...payload, stream: false }),
+        }),
+        timeout(180000),
+      ]) as Response;
+
+      if (fallbackRes.ok) {
+        const fallbackJson = await fallbackRes.json().catch(() => null);
+        const choice = fallbackJson?.choices?.[0];
+        const msg = choice?.message || choice?.delta || {};
+        let text = valueToText(msg.content);
+        let thought = valueToText(msg.reasoning_content ?? msg.reasoning ?? msg.reasoning_details);
+        if (!thought && text.includes('<think>')) {
+          const parsed = extractThinkTags(text);
+          thought = parsed.thinking;
+          text = parsed.content;
+        }
+        if (text.trim() || thought.trim()) {
+          if (thought) onThinking?.(thought);
+          if (text) onChunk(text);
+          const finalText = text.trim() || thought.trim();
+          const finalThought = text.trim() ? (thought.trim() || undefined) : undefined;
+          onDone(finalText, undefined, true, undefined, rag.citations, finalThought);
+          return;
+        }
+        if (choice?.finish_reason) finishReason = choice.finish_reason;
+      }
+
       onError(
         finishReason
           ? `Provider returned an empty response (finish_reason: ${finishReason}).`
