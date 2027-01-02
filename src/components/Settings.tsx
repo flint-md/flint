@@ -523,12 +523,6 @@ export function SettingsPanel() {
                   style={{ flex: 1, accentColor: 'var(--accent)' }} />
               </SettingRow>
 
-              <SettingRow icon={<Hash size={14} />} label={t('settings.maxOutputTokens')} value={`${state.aiSettings.maxOutputTokens}`}>
-                <input type="range" min={64} max={1024} step={32} value={state.aiSettings.maxOutputTokens}
-                  onChange={e => dispatch({ type: 'UPDATE_AI_SETTINGS', payload: { maxOutputTokens: parseInt(e.target.value) } })}
-                  style={{ flex: 1, accentColor: 'var(--accent)' }} />
-              </SettingRow>
-
 
 
               {/* How it works */}
@@ -538,7 +532,7 @@ export function SettingsPanel() {
                   - {t('settings.buildsResponsesFrom')}<strong style={{ color: 'var(--text-secondary)' }}>{t('settings.noteMemoryGraph')}</strong><br />
                   - {t('settings.worksWith')}<strong style={{ color: 'var(--text-secondary)' }}>{t('settings.supportedProviders')}</strong><br />
                   - {t('settings.pasteApiKey')}<br />
-                  - {t('settings.requestsRoutedThrough')}<strong style={{ color: 'var(--text-secondary)' }}>Python agent</strong><br />
+                  - {t('settings.requestsRoutedThrough')}<strong style={{ color: 'var(--text-secondary)' }}>Native Rust agent</strong><br />
                   - {t('settings.usesYourNotesAsMemory')}<strong style={{ color: 'var(--text-secondary)' }}>{t('settings.notesAsMemory')}</strong>{t('settings.notesAsMemoryDesc')}<br />
                   - {t('settings.followsGraphConnections')}<strong style={{ color: 'var(--text-secondary)' }}>{t('settings.graphConnections')}</strong>{t('settings.graphConnectionsDesc')}<br />
                   - <strong style={{ color: 'var(--text-secondary)' }}>{t('settings.internetAccess')}</strong>{t('settings.internetAccessDesc')}<br />
