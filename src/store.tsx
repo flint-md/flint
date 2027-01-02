@@ -9,7 +9,6 @@ const DEFAULT_AI_SETTINGS: AISettings = {
   ollamaUrl: 'http://localhost:11434',
   apiKey: '',
   apiBaseUrl: '',
-  maxOutputTokens: 180,
   model: '',
   maxContextNotes: 8,
   temperature: 0.7,

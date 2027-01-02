@@ -129,6 +129,8 @@ export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant' | 'system';
   content: string;
+  thinking?: string;
+  isError?: boolean;
   timestamp: number;
   noteContext?: string[];
   webResults?: string;
@@ -151,7 +153,7 @@ export interface AISettings {
   ollamaUrl: string;
   apiKey: string;
   apiBaseUrl: string;
-  maxOutputTokens: number;
+  maxOutputTokens?: number;
   model: string;
   maxContextNotes: number;
   temperature: number;

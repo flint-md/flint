@@ -3,7 +3,7 @@ import { useStore } from '../store';
 import { askFlintAI, PROVIDER_PRESETS, testProviderConnection } from '../services/ollama';
 import { FlintLogo } from './FlintLogo';
 import { ThemedSelect } from './ThemedSelect';
-import { X, Send, Trash2, User, Loader2, Settings, Wifi, WifiOff, Globe, Brain, BookOpen, Network, Sparkles, Zap, RefreshCw } from 'lucide-react';
+import { X, Send, Trash2, User, Loader2, Settings, Wifi, WifiOff, Globe, Brain, BookOpen, Network, Sparkles, Zap, RefreshCw, ChevronDown, ChevronRight, Copy, Check, RotateCcw, AlertCircle } from 'lucide-react';
 import type { AIAction, AIProvider, ContextScope } from '../types';
 import { useTranslation } from 'react-i18next';
 
@@ -13,6 +13,7 @@ export function AIChat() {
   const [input, setInput] = useState('');
   const [isStreaming, setIsStreaming] = useState(false);
   const [streamContent, setStreamContent] = useState('');
+  const [streamThinking, setStreamThinking] = useState('');
   const [connectionStatus, setConnectionStatus] = useState<'checking' | 'connected' | 'disconnected'>('checking');
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const [models, setModels] = useState<string[]>([]);
@@ -24,6 +25,7 @@ export function AIChat() {
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const abortRef = useRef(false);
+  const abortControllerRef = useRef<AbortController | null>(null);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const shouldAutoScrollRef = useRef(true);
 
@@ -85,7 +87,7 @@ export function AIChat() {
     if (shouldAutoScrollRef.current) {
       messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
-  }, [aiMessages, streamContent]);
+  }, [aiMessages, streamContent, streamThinking]);
 
   const handleMessagesScroll = () => {
     const el = messagesContainerRef.current;
@@ -156,45 +158,56 @@ export function AIChat() {
   const isCloudMode = aiSettings.provider !== 'ollama' && isConfiguredMode;
   const isAgentMode = connectionStatus === 'connected';
 
-  const sendMessage = useCallback(async () => {
-    const trimmed = input.trim();
+  const runQuery = useCallback(async (promptText: string, addUserMessage: boolean) => {
+    const trimmed = promptText.trim();
     if (!trimmed || isStreaming) return;
 
     abortRef.current = false;
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
 
-    const userMsg = {
-      id: Math.random().toString(36).slice(2) + Date.now().toString(36),
-      role: 'user' as const,
-      content: trimmed,
-      timestamp: Date.now(),
-      noteContext: activeNoteId ? [activeNoteId] : undefined,
-    };
-    dispatch({ type: 'ADD_AI_MESSAGE', payload: userMsg });
-    setInput('');
+    if (addUserMessage) {
+      const userMsg = {
+        id: Math.random().toString(36).slice(2) + Date.now().toString(36),
+        role: 'user' as const,
+        content: trimmed,
+        timestamp: Date.now(),
+        noteContext: activeNoteId ? [activeNoteId] : undefined,
+      };
+      dispatch({ type: 'ADD_AI_MESSAGE', payload: userMsg });
+      setInput('');
+    }
     setIsStreaming(true);
     setStreamContent('');
+    setStreamThinking('');
 
-    const chatHistory = aiMessages.slice(-10).map(m => ({ role: m.role, content: m.content }));
+    const chatHistory = aiMessages
+      .filter(m => !m.isError && m.content.trim())
+      .slice(-10)
+      .map(m => ({ role: m.role, content: m.content }));
 
     await askFlintAI(
-        trimmed,
-        notes,
-        activeNoteId,
-        openTabs,
-        aiSettings,
-        chatHistory,
+      trimmed,
+      notes,
+      activeNoteId,
+      openTabs,
+      aiSettings,
+      chatHistory,
       (chunk) => {
         if (abortRef.current) return;
         setStreamContent(prev => prev + chunk);
       },
-      (fullContent, webResults, usedOllama, actions, citations) => {
+      (fullContent, webResults, usedOllama, actions, citations, thinking) => {
         if (abortRef.current) return;
+        abortControllerRef.current = null;
         const actionSummaries = actions?.length ? applyAIActions(actions) : [];
         const actionSuffix = actionSummaries.length ? '\n\n' + t('ai.changes', { summary: actionSummaries.join('; ') }) : '';
+        const finalBody = (fullContent + actionSuffix).trim();
         const assistantMsg = {
           id: Math.random().toString(36).slice(2) + Date.now().toString(36),
           role: 'assistant' as const,
-          content: fullContent + actionSuffix,
+          content: finalBody || (thinking ? 'The model returned reasoning without a final answer.' : ''),
+          thinking,
           timestamp: Date.now(),
           webResults: usedOllama ? webResults : undefined,
           citations,
@@ -202,21 +215,43 @@ export function AIChat() {
         dispatch({ type: 'ADD_AI_MESSAGE', payload: assistantMsg });
         setIsStreaming(false);
         setStreamContent('');
+        setStreamThinking('');
       },
       (err) => {
         if (abortRef.current) return;
+        abortControllerRef.current = null;
         const errMsg = {
           id: Math.random().toString(36).slice(2) + Date.now().toString(36),
           role: 'assistant' as const,
           content: `${err}`,
+          isError: true,
           timestamp: Date.now(),
         };
         dispatch({ type: 'ADD_AI_MESSAGE', payload: errMsg });
         setIsStreaming(false);
         setStreamContent('');
+        setStreamThinking('');
       },
+      (thinkingChunk) => {
+        if (abortRef.current) return;
+        setStreamThinking(prev => prev + thinkingChunk);
+      },
+      controller.signal,
     );
-  }, [input, isStreaming, notes, activeNoteId, openTabs, aiMessages, aiSettings, dispatch]);
+  }, [isStreaming, notes, activeNoteId, openTabs, aiMessages, aiSettings, dispatch]);
+
+  const sendMessage = useCallback(() => {
+    runQuery(input, true);
+  }, [input, runQuery]);
+
+  const retryMessage = useCallback((errorIndex: number) => {
+    for (let i = errorIndex - 1; i >= 0; i--) {
+      if (aiMessages[i].role === 'user') {
+        runQuery(aiMessages[i].content, false);
+        return;
+      }
+    }
+  }, [aiMessages, runQuery]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && !e.shiftKey) {
@@ -227,16 +262,20 @@ export function AIChat() {
 
   const stopGeneration = () => {
     abortRef.current = true;
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
     setIsStreaming(false);
-    if (streamContent) {
+    if (streamContent || streamThinking) {
       const partial = {
         id: Math.random().toString(36).slice(2) + Date.now().toString(36),
         role: 'assistant' as const,
-        content: streamContent + '\n\n' + t('ai.generationStopped'),
+        content: streamContent ? streamContent + '\n\n' + t('ai.generationStopped') : t('ai.generationStopped'),
+        thinking: streamThinking.trim() || undefined,
         timestamp: Date.now(),
       };
       dispatch({ type: 'ADD_AI_MESSAGE', payload: partial });
       setStreamContent('');
+      setStreamThinking('');
     }
   };
 
@@ -456,12 +495,6 @@ export function AIChat() {
               style={{ flex: 1, accentColor: '#666' }} />
             <span style={{ fontSize: 10, color: '#555', width: 30, textAlign: 'right' }}>{aiSettings.temperature.toFixed(2)}</span>
           </ConfigField>
-          <ConfigField label={t('ai.maxOutput')}>
-            <input type="range" min={64} max={1024} step={32} value={aiSettings.maxOutputTokens}
-              onChange={e => dispatch({ type: 'UPDATE_AI_SETTINGS', payload: { maxOutputTokens: parseInt(e.target.value) } })}
-              style={{ flex: 1, accentColor: '#666' }} />
-            <span style={{ fontSize: 10, color: '#555', width: 36, textAlign: 'right' }}>{aiSettings.maxOutputTokens}</span>
-          </ConfigField>
           <ConfigField label={t('ai.internet')}>
             <div onClick={() => dispatch({ type: 'UPDATE_AI_SETTINGS', payload: { internetAccess: !aiSettings.internetAccess } })}
               style={{
@@ -560,7 +593,7 @@ export function AIChat() {
           </div>
         )}
 
-        {aiMessages.map((msg) => (
+        {aiMessages.map((msg, msgIndex) => (
           <div key={msg.id} style={{ marginBottom: 14 }}>
             <div className="flex items-center gap-2" style={{ marginBottom: 4 }}>
               {msg.role === 'user' ? (
@@ -569,11 +602,11 @@ export function AIChat() {
                 </div>
               ) : (
                 <div style={{ width: 18, height: 18, borderRadius: 4, background: '#111', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                  <FlintLogo size={10} />
+                  {msg.isError ? <AlertCircle size={10} style={{ color: '#e06c75' }} /> : <FlintLogo size={10} />}
                 </div>
               )}
-              <span style={{ fontSize: 10, color: '#444', fontWeight: 500 }}>
-                {msg.role === 'user' ? t('ai.you') : t('ai.title')}
+              <span style={{ fontSize: 10, color: msg.isError ? '#e06c75' : '#444', fontWeight: 500 }}>
+                {msg.role === 'user' ? t('ai.you') : msg.isError ? 'Error' : t('ai.title')}
               </span>
               <span style={{ fontSize: 9, color: '#222' }}>
                 {new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
@@ -586,11 +619,39 @@ export function AIChat() {
             </div>
             <div style={{
               padding: '10px 14px', borderRadius: 8, fontSize: 12, lineHeight: 1.7,
-              background: msg.role === 'user' ? 'var(--bg-elevated)' : 'var(--bg-base)',
-              border: '1px solid var(--border)',
-              color: 'var(--text)',
+              background: msg.isError
+                ? 'rgba(224, 108, 117, 0.08)'
+                : msg.role === 'user'
+                ? 'var(--bg-elevated)'
+                : 'var(--bg-base)',
+              border: msg.isError
+                ? '1px solid rgba(224, 108, 117, 0.35)'
+                : '1px solid var(--border)',
+              color: msg.isError ? '#e06c75' : 'var(--text)',
             }}>
+              {msg.role === 'assistant' && msg.thinking && (
+                <ThinkingBlock text={msg.thinking} />
+              )}
               <MessageContent text={msg.content} />
+              {msg.isError && (
+                <button
+                  onClick={() => retryMessage(msgIndex)}
+                  disabled={isStreaming}
+                  className="flex items-center gap-1 cursor-pointer"
+                  style={{
+                    marginTop: 8,
+                    padding: '3px 9px',
+                    borderRadius: 4,
+                    background: 'var(--bg-surface)',
+                    border: '1px solid rgba(224, 108, 117, 0.4)',
+                    color: 'var(--text)',
+                    fontSize: 10,
+                  }}
+                >
+                  <RotateCcw size={10} />
+                  <span>Retry</span>
+                </button>
+              )}
               {msg.role === 'assistant' && msg.citations && msg.citations.length > 0 && (
                 <div style={{ marginTop: 8, paddingTop: 6, borderTop: '1px solid var(--border)' }}>
                   <div style={{ fontSize: 9, color: 'var(--text-muted)', marginBottom: 4, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
@@ -625,7 +686,7 @@ export function AIChat() {
           </div>
         ))}
 
-        {isStreaming && streamContent && (
+        {isStreaming && (streamContent || streamThinking) && (
           <div style={{ marginBottom: 14 }}>
             <div className="flex items-center gap-2" style={{ marginBottom: 4 }}>
               <div style={{ width: 18, height: 18, borderRadius: 4, background: '#111', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -636,15 +697,16 @@ export function AIChat() {
             </div>
             <div style={{
               padding: '10px 14px', borderRadius: 8, fontSize: 12, lineHeight: 1.7,
-              background: '#0a0a0a', border: '1px solid #141414', color: '#999',
+              background: 'var(--bg-base)', border: '1px solid var(--border)', color: 'var(--text)',
             }}>
-              <MessageContent text={streamContent} />
+              {streamThinking && <ThinkingBlock text={streamThinking} isLive={!streamContent} />}
+              {streamContent && <MessageContent text={streamContent} />}
               <span style={{ display: 'inline-block', width: 6, height: 14, background: '#555', marginLeft: 2, animation: 'blink 1s infinite', verticalAlign: 'text-bottom' }} />
             </div>
           </div>
         )}
 
-        {isStreaming && !streamContent && (
+        {isStreaming && !streamContent && !streamThinking && (
           <div style={{ marginBottom: 14 }}>
             <div className="flex items-center gap-2" style={{ marginBottom: 4 }}>
               <div style={{ width: 18, height: 18, borderRadius: 4, background: '#111', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -738,27 +800,165 @@ export function AIChat() {
   );
 }
 
+function ThinkingBlock({ text, isLive = false }: { text: string; isLive?: boolean }) {
+  const [open, setOpen] = useState(isLive);
+  return (
+    <div style={{
+      marginBottom: 8,
+      borderRadius: 6,
+      border: '1px solid var(--border)',
+      background: 'var(--bg-deep)',
+      overflow: 'hidden',
+    }}>
+      <button
+        onClick={() => setOpen(v => !v)}
+        className="flex items-center gap-1.5 cursor-pointer"
+        style={{
+          width: '100%',
+          padding: '5px 8px',
+          background: 'none',
+          border: 'none',
+          color: 'var(--text-muted)',
+          fontSize: 10,
+          textAlign: 'left',
+        }}
+      >
+        {open ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
+        <span>{isLive ? 'Thinking...' : 'Thinking'}</span>
+      </button>
+      {open && (
+        <div style={{
+          padding: '6px 10px 8px',
+          borderTop: '1px solid var(--border)',
+          fontSize: 11,
+          lineHeight: 1.5,
+          color: 'var(--text-muted)',
+          whiteSpace: 'pre-wrap',
+          maxHeight: 220,
+          overflowY: 'auto',
+        }}>
+          {text}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function CodeBlock({ language, code }: { language: string; code: string }) {
+  const [copied, setCopied] = useState(false);
+  const handleCopy = () => {
+    navigator.clipboard?.writeText(code).catch(() => {});
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  };
+  return (
+    <div style={{
+      margin: '8px 0',
+      borderRadius: 6,
+      border: '1px solid var(--border)',
+      background: 'var(--bg-deep)',
+      overflow: 'hidden',
+    }}>
+      <div className="flex items-center justify-between" style={{
+        padding: '4px 8px',
+        borderBottom: '1px solid var(--border)',
+        background: 'var(--bg-surface)',
+        fontSize: 10,
+        color: 'var(--text-muted)',
+      }}>
+        <span>{language || 'code'}</span>
+        <button
+          onClick={handleCopy}
+          className="flex items-center gap-1 cursor-pointer"
+          style={{ background: 'none', border: 'none', color: 'var(--text-muted)', fontSize: 10 }}
+        >
+          {copied ? <Check size={10} /> : <Copy size={10} />}
+          <span>{copied ? 'Copied' : 'Copy'}</span>
+        </button>
+      </div>
+      <pre style={{
+        margin: 0,
+        padding: '8px 10px',
+        overflowX: 'auto',
+        fontSize: 11,
+        lineHeight: 1.5,
+        fontFamily: 'monospace',
+        color: 'var(--text-secondary)',
+      }}>
+        <code>{code}</code>
+      </pre>
+    </div>
+  );
+}
+
 function MessageContent({ text }: { text: string }) {
+  const blocks: Array<{ type: 'text' | 'code'; content: string; language?: string }> = [];
   const lines = text.split('\n');
+  let inCode = false;
+  let codeLang = '';
+  let codeLines: string[] = [];
+  let textLines: string[] = [];
+
+  const flushText = () => {
+    if (textLines.length > 0) {
+      blocks.push({ type: 'text', content: textLines.join('\n') });
+      textLines = [];
+    }
+  };
+
+  for (const line of lines) {
+    if (line.trim().startsWith('```')) {
+      if (!inCode) {
+        flushText();
+        inCode = true;
+        codeLang = line.trim().slice(3).trim();
+        codeLines = [];
+      } else {
+        blocks.push({ type: 'code', language: codeLang, content: codeLines.join('\n') });
+        inCode = false;
+        codeLang = '';
+        codeLines = [];
+      }
+      continue;
+    }
+    if (inCode) {
+      codeLines.push(line);
+    } else {
+      textLines.push(line);
+    }
+  }
+  if (inCode && codeLines.length > 0) {
+    blocks.push({ type: 'code', language: codeLang, content: codeLines.join('\n') });
+  }
+  flushText();
+
   return (
     <>
-      {lines.map((line, i) => {
-        if (line.startsWith('### ')) return <div key={i} style={{ fontSize: 12, fontWeight: 700, color: '#bbb', marginTop: 6 }}>{line.slice(4)}</div>;
-        if (line.startsWith('## ')) return <div key={i} style={{ fontSize: 13, fontWeight: 700, color: '#ccc', marginTop: 8 }}>{line.slice(3)}</div>;
-        if (line.startsWith('# ')) return <div key={i} style={{ fontSize: 14, fontWeight: 700, color: '#ddd', marginTop: 8 }}>{line.slice(2)}</div>;
-        if (line.startsWith('```')) return <div key={i} style={{ height: 4 }} />;
-        const boldParsed = line.replace(/\*\*(.+?)\*\*/g, '<<BOLD>>$1<</BOLD>>');
-        const codeParsed = boldParsed.replace(/`(.+?)`/g, '<<CODE>>$1<</CODE>>');
-        const linkParsed = codeParsed.replace(/\[\[(.+?)\]\]/g, '<<LINK>>$1<</LINK>>');
-        if (linkParsed.startsWith('- ') || linkParsed.startsWith('* ')) {
-          return <div key={i} style={{ paddingLeft: 8 }}><RichText text={linkParsed.slice(2)} /></div>;
+      {blocks.map((block, bIdx) => {
+        if (block.type === 'code') {
+          return <CodeBlock key={bIdx} language={block.language || ''} code={block.content} />;
         }
-        const numMatch = linkParsed.match(/^(\d+)\.\s/);
-        if (numMatch) {
-          return <div key={i} style={{ paddingLeft: 8 }}><RichText text={linkParsed} /></div>;
-        }
-        if (!line.trim()) return <div key={i} style={{ height: 6 }} />;
-        return <div key={i}><RichText text={linkParsed} /></div>;
+        return (
+          <div key={bIdx}>
+            {block.content.split('\n').map((line, i) => {
+              if (line.startsWith('### ')) return <div key={i} style={{ fontSize: 12, fontWeight: 700, color: 'var(--text)', marginTop: 6 }}>{line.slice(4)}</div>;
+              if (line.startsWith('## ')) return <div key={i} style={{ fontSize: 13, fontWeight: 700, color: 'var(--text)', marginTop: 8 }}>{line.slice(3)}</div>;
+              if (line.startsWith('# ')) return <div key={i} style={{ fontSize: 14, fontWeight: 700, color: 'var(--text)', marginTop: 8 }}>{line.slice(2)}</div>;
+              const boldParsed = line.replace(/\*\*(.+?)\*\*/g, '<<BOLD>>$1<</BOLD>>');
+              const codeParsed = boldParsed.replace(/`(.+?)`/g, '<<CODE>>$1<</CODE>>');
+              const linkParsed = codeParsed.replace(/\[\[(.+?)\]\]/g, '<<LINK>>$1<</LINK>>');
+              if (linkParsed.startsWith('- ') || linkParsed.startsWith('* ')) {
+                return <div key={i} style={{ paddingLeft: 10 }}>- <RichText text={linkParsed.slice(2)} /></div>;
+              }
+              const numMatch = linkParsed.match(/^(\d+)\.\s/);
+              if (numMatch) {
+                return <div key={i} style={{ paddingLeft: 10 }}><RichText text={linkParsed} /></div>;
+              }
+              if (!line.trim()) return <div key={i} style={{ height: 6 }} />;
+              return <div key={i}><RichText text={linkParsed} /></div>;
+            })}
+          </div>
+        );
       })}
     </>
   );
