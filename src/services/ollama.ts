@@ -434,12 +434,14 @@ export async function askFlintAI(
         onThinking?.(finalThinking);
       }
 
-      const text = res.content || fullContent;
+      const rawText = (res.content || fullContent || '').trim();
+      const text = rawText || finalThinking || '';
+      const storedThinking = rawText ? finalThinking : undefined;
       if (!streamedAny && text) {
         fullContent = text;
         onChunk(text);
       }
-      onDone(text, undefined, res.usedOllama, res.actions, rag.citations, finalThinking);
+      onDone(text, undefined, res.usedOllama, res.actions, rag.citations, storedThinking);
       return;
     } catch (tauriErr) {
       if (signal?.aborted) return;
@@ -533,8 +535,10 @@ export async function askFlintAI(
         fullContent = parsed.content;
       }
 
-      if (fullContent || fullThinking) {
-        onDone(fullContent.trim(), undefined, true, undefined, rag.citations, fullThinking.trim() || undefined);
+      if (fullContent.trim() || fullThinking.trim()) {
+        const finalText = fullContent.trim() || fullThinking.trim();
+        const finalThought = fullContent.trim() ? (fullThinking.trim() || undefined) : undefined;
+        onDone(finalText, undefined, true, undefined, rag.citations, finalThought);
         return;
       }
       throw new Error('Empty response from Ollama');
@@ -637,7 +641,7 @@ export async function askFlintAI(
         const choice = json?.choices?.[0];
         const msg = choice?.message || choice?.delta || {};
         let text = valueToText(msg.content);
-        let thought = valueToText(msg.reasoning_content ?? msg.reasoning);
+        let thought = valueToText(msg.reasoning_content ?? msg.reasoning ?? msg.reasoning_details);
         if (!thought && text.includes('<think>')) {
           const parsed = extractThinkTags(text);
           thought = parsed.thinking;
@@ -646,7 +650,9 @@ export async function askFlintAI(
         if (thought) onThinking?.(thought);
         if (text) onChunk(text);
         if (text.trim() || thought.trim()) {
-          onDone(text.trim(), undefined, true, undefined, rag.citations, thought.trim() || undefined);
+          const finalText = text.trim() || thought.trim();
+          const finalThought = text.trim() ? (thought.trim() || undefined) : undefined;
+          onDone(finalText, undefined, true, undefined, rag.citations, finalThought);
           return;
         }
         const finishReason = choice?.finish_reason;
@@ -682,7 +688,7 @@ export async function askFlintAI(
             const choice = parsed.choices?.[0];
             if (choice?.finish_reason) finishReason = choice.finish_reason;
             const container = choice?.delta || choice?.message || {};
-            const thought = valueToText(container.reasoning_content ?? container.reasoning);
+            const thought = valueToText(container.reasoning_content ?? container.reasoning ?? container.reasoning_details);
             const delta = valueToText(container.content);
             if (thought) {
               fullThinking += thought;
@@ -703,7 +709,9 @@ export async function askFlintAI(
       }
 
       if (fullContent.trim() || fullThinking.trim()) {
-        onDone(fullContent.trim(), undefined, true, undefined, rag.citations, fullThinking.trim() || undefined);
+        const finalText = fullContent.trim() || fullThinking.trim();
+        const finalThought = fullContent.trim() ? (fullThinking.trim() || undefined) : undefined;
+        onDone(finalText, undefined, true, undefined, rag.citations, finalThought);
         return;
       }
       onError(
@@ -816,7 +824,9 @@ export async function askFlintAI(
         );
         return;
       }
-      onDone(fullContent.trim(), undefined, true, undefined, rag.citations, fullThinking.trim() || undefined);
+      const finalText = fullContent.trim() || fullThinking.trim();
+      const finalThought = fullContent.trim() ? (fullThinking.trim() || undefined) : undefined;
+      onDone(finalText, undefined, true, undefined, rag.citations, finalThought);
       return;
     } catch (err) {
       if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) return;
