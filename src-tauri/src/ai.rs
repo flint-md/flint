@@ -7,6 +7,7 @@ use std::time::Duration;
 use tauri::ipc::Channel;
 
 const DEFAULT_OLLAMA_URL: &str = "http://127.0.0.1:11434";
+const DEFAULT_GEMINI_MODEL: &str = "gemini-2.5-flash";
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -56,12 +57,16 @@ pub struct ChatRequest {
     pub history: Vec<ChatMessage>,
     #[serde(default)]
     pub open_note_ids: Vec<String>,
+    #[serde(default)]
+    pub rag_context: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatResponse {
     pub content: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<String>,
     pub used_ollama: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub actions: Option<Vec<Value>>,
@@ -73,6 +78,7 @@ pub struct ChatResponse {
 #[serde(rename_all = "camelCase", tag = "event", content = "data")]
 pub enum ChatStreamEvent {
     Chunk { content: String },
+    Thinking { content: String },
 }
 
 fn http_client(timeout_secs: u64) -> Result<Client, String> {
@@ -164,6 +170,133 @@ pub fn extract_json_object(text: &str) -> Option<Value> {
         }
     }
     None
+}
+
+/// Splits `<think>...</think>` blocks out of a model response into `(thinking, content)`.
+pub fn extract_think_tags(input: &str) -> (String, String) {
+    let mut thinking_parts: Vec<String> = Vec::new();
+    let mut content_parts: Vec<String> = Vec::new();
+    let mut rest = input;
+
+    while let Some(open_idx) = rest.find("<think>") {
+        let before = &rest[..open_idx];
+        if !before.is_empty() {
+            content_parts.push(before.to_string());
+        }
+        let after_open = &rest[open_idx + "<think>".len()..];
+        if let Some(close_idx) = after_open.find("</think>") {
+            let thought = after_open[..close_idx].trim();
+            if !thought.is_empty() {
+                thinking_parts.push(thought.to_string());
+            }
+            rest = &after_open[close_idx + "</think>".len()..];
+        } else {
+            let thought = after_open.trim();
+            if !thought.is_empty() {
+                thinking_parts.push(thought.to_string());
+            }
+            rest = "";
+            break;
+        }
+    }
+
+    if !rest.is_empty() {
+        content_parts.push(rest.to_string());
+    }
+
+    (
+        thinking_parts.join("\n\n").trim().to_string(),
+        content_parts.join("").trim().to_string(),
+    )
+}
+
+fn value_to_text(value: &Value) -> String {
+    if let Some(s) = value.as_str() {
+        s.to_string()
+    } else if let Some(arr) = value.as_array() {
+        arr.iter()
+            .filter_map(|part| {
+                part.get("text")
+                    .and_then(|t| t.as_str())
+                    .or_else(|| part.as_str())
+            })
+            .collect::<Vec<_>>()
+            .join("")
+    } else {
+        String::new()
+    }
+}
+
+/// Extracts `(content, thinking)` from an OpenAI-compatible choice object (delta or message).
+pub fn extract_openai_choice_parts(choice: &Value) -> (String, String) {
+    let container = choice
+        .get("delta")
+        .or_else(|| choice.get("message"))
+        .unwrap_or(choice);
+
+    let content = container
+        .get("content")
+        .map(value_to_text)
+        .unwrap_or_default();
+
+    let thinking = container
+        .get("reasoning_content")
+        .or_else(|| container.get("reasoning"))
+        .map(value_to_text)
+        .unwrap_or_default();
+
+    (content, thinking)
+}
+
+/// Builds Gemini `contents` guaranteeing alternating `user`/`model` roles starting with `user`.
+pub fn normalize_gemini_contents(history: &[ChatMessage], query: &str) -> Vec<Value> {
+    let mut normalized: Vec<(String, String)> = Vec::new();
+    for msg in history
+        .iter()
+        .rev()
+        .take(10)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+    {
+        let text = msg.content.trim();
+        if text.is_empty() {
+            continue;
+        }
+        let role = if msg.role == "assistant" || msg.role == "model" {
+            "model"
+        } else {
+            "user"
+        };
+        if normalized.is_empty() && role == "model" {
+            continue;
+        }
+        if let Some((last_role, last_text)) = normalized.last_mut() {
+            if last_role == role {
+                last_text.push_str("\n\n");
+                last_text.push_str(text);
+                continue;
+            }
+        }
+        normalized.push((role.to_string(), text.to_string()));
+    }
+
+    let q = query.trim();
+    if let Some((last_role, last_text)) = normalized.last_mut() {
+        if last_role == "user" {
+            last_text.push_str("\n\n");
+            last_text.push_str(q);
+        } else {
+            normalized.push(("user".to_string(), q.to_string()));
+        }
+    } else {
+        normalized.push(("user".to_string(), q.to_string()));
+    }
+
+    normalized
+        .into_iter()
+        .map(|(role, text)| json!({ "role": role, "parts": [{ "text": text }] }))
+        .collect()
 }
 
 pub fn summarize_actions(actions: &[Value]) -> String {
@@ -332,8 +465,8 @@ async fn call_openai_compatible(
     model: &str,
     messages: &[Value],
     temperature: f64,
-    max_tokens: u32,
-) -> Result<String, String> {
+    stream_to: Option<&Channel<ChatStreamEvent>>,
+) -> Result<(String, String), String> {
     let endpoint = resolve_openai_base_url(provider, api_base_url)?;
     let selected_model = if !model.trim().is_empty() {
         model.trim()
@@ -343,19 +476,43 @@ async fn call_openai_compatible(
         return Err("Model is required for openai-compatible provider".to_string());
     };
 
-    let client = http_client(120)?;
-    let resp = client
-        .post(endpoint)
+    let should_stream = stream_to.is_some();
+    let client = http_client(180)?;
+
+    let mut payload = json!({
+        "model": selected_model,
+        "messages": messages,
+        "temperature": temperature,
+        "stream": should_stream,
+    });
+
+    let mut resp = client
+        .post(&endpoint)
         .bearer_auth(api_key)
-        .json(&json!({
-            "model": selected_model,
-            "messages": messages,
-            "temperature": temperature,
-            "max_tokens": max_tokens.max(32),
-        }))
+        .json(&payload)
         .send()
         .await
         .map_err(|e| format!("Provider request failed: {}", e))?;
+
+    // Retry once without temperature if a reasoning model rejects custom temperature.
+    if resp.status().as_u16() == 400 {
+        let detail = resp.text().await.unwrap_or_default();
+        if detail.to_lowercase().contains("temperature") {
+            if let Some(obj) = payload.as_object_mut() {
+                obj.remove("temperature");
+            }
+            resp = client
+                .post(&endpoint)
+                .bearer_auth(api_key)
+                .json(&payload)
+                .send()
+                .await
+                .map_err(|e| format!("Provider request failed: {}", e))?;
+        } else {
+            let clipped: String = detail.chars().take(500).collect();
+            return Err(format!("Provider API error (400 Bad Request): {}", clipped));
+        }
+    }
 
     if !resp.status().is_success() {
         let status = resp.status();
@@ -364,29 +521,207 @@ async fn call_openai_compatible(
         return Err(format!("Provider API error ({}): {}", status, clipped));
     }
 
-    let data: Value = resp
-        .json()
+    let content_type = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_lowercase();
+
+    if should_stream && content_type.contains("text/event-stream") {
+        let channel = stream_to.expect("checked should_stream");
+        let mut full_content = String::new();
+        let mut full_thinking = String::new();
+        let mut finish_reason: Option<String> = None;
+        let mut buffer = String::new();
+        let mut stream = resp.bytes_stream();
+
+        while let Some(chunk_res) = stream.next().await {
+            let bytes = chunk_res.map_err(|e| format!("Provider stream error: {}", e))?;
+            buffer.push_str(&String::from_utf8_lossy(&bytes));
+            while let Some(pos) = buffer.find('\n') {
+                let line = buffer[..pos].trim().to_string();
+                buffer.drain(..=pos);
+                if line.is_empty() || !line.starts_with("data:") {
+                    continue;
+                }
+                let data_str = line["data:".len()..].trim();
+                if data_str == "[DONE]" {
+                    break;
+                }
+                if let Ok(parsed) = serde_json::from_str::<Value>(data_str) {
+                    if let Some(err_obj) = parsed.get("error") {
+                        let msg = err_obj
+                            .get("message")
+                            .and_then(|m| m.as_str())
+                            .unwrap_or("Provider stream error");
+                        return Err(msg.to_string());
+                    }
+                    if let Some(choice) = parsed.get("choices").and_then(|c| c.get(0)) {
+                        if let Some(fr) = choice.get("finish_reason").and_then(|v| v.as_str()) {
+                            finish_reason = Some(fr.to_string());
+                        }
+                        let (delta_content, delta_thinking) = extract_openai_choice_parts(choice);
+                        if !delta_thinking.is_empty() {
+                            full_thinking.push_str(&delta_thinking);
+                            let _ = channel.send(ChatStreamEvent::Thinking {
+                                content: delta_thinking,
+                            });
+                        }
+                        if !delta_content.is_empty() {
+                            full_content.push_str(&delta_content);
+                            let _ = channel.send(ChatStreamEvent::Chunk {
+                                content: delta_content,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        if !buffer.trim().is_empty() {
+            let line = buffer.trim();
+            if let Some(data_str) = line.strip_prefix("data:").map(str::trim) {
+                if data_str != "[DONE]" {
+                    if let Ok(parsed) = serde_json::from_str::<Value>(data_str) {
+                        if let Some(choice) = parsed.get("choices").and_then(|c| c.get(0)) {
+                            let (delta_content, delta_thinking) =
+                                extract_openai_choice_parts(choice);
+                            if !delta_thinking.is_empty() {
+                                full_thinking.push_str(&delta_thinking);
+                                let _ = channel.send(ChatStreamEvent::Thinking {
+                                    content: delta_thinking,
+                                });
+                            }
+                            if !delta_content.is_empty() {
+                                full_content.push_str(&delta_content);
+                                let _ = channel.send(ChatStreamEvent::Chunk {
+                                    content: delta_content,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if full_thinking.is_empty() && full_content.contains("<think>") {
+            let (tag_thinking, clean_content) = extract_think_tags(&full_content);
+            return Ok((clean_content, tag_thinking));
+        }
+
+        if full_content.trim().is_empty() && full_thinking.trim().is_empty() {
+            if let Some(fr) = finish_reason {
+                return Err(format!(
+                    "Provider returned an empty response (finish_reason: {}).",
+                    fr
+                ));
+            }
+            return Err("Provider returned an empty response.".to_string());
+        }
+
+        return Ok((full_content, full_thinking));
+    }
+
+    let body_text = resp
+        .text()
         .await
-        .map_err(|e| format!("Invalid provider JSON: {}", e))?;
-    let content = data
+        .map_err(|e| format!("Failed to read provider response: {}", e))?;
+    let data: Value =
+        serde_json::from_str(&body_text).map_err(|e| format!("Invalid provider JSON: {}", e))?;
+
+    if let Some(err_obj) = data.get("error") {
+        let msg = err_obj
+            .get("message")
+            .and_then(|m| m.as_str())
+            .unwrap_or("Provider API error");
+        return Err(msg.to_string());
+    }
+
+    let choice = data
         .get("choices")
         .and_then(|c| c.get(0))
-        .and_then(|c| c.get("message"))
-        .and_then(|m| m.get("content"))
         .ok_or_else(|| "Provider API returned no choices".to_string())?;
+    let finish_reason = choice
+        .get("finish_reason")
+        .and_then(|v| v.as_str())
+        .map(String::from);
 
-    if let Some(s) = content.as_str() {
-        Ok(s.to_string())
-    } else if let Some(arr) = content.as_array() {
-        let joined = arr
-            .iter()
-            .filter_map(|part| part.get("text").and_then(|t| t.as_str()))
-            .collect::<Vec<_>>()
-            .join("\n");
-        Ok(joined)
-    } else {
-        Ok(String::new())
+    let (raw_content, mut thinking) = extract_openai_choice_parts(choice);
+    let mut content = raw_content;
+
+    if thinking.is_empty() && content.contains("<think>") {
+        let (tag_thinking, clean_content) = extract_think_tags(&content);
+        thinking = tag_thinking;
+        content = clean_content;
     }
+
+    if let Some(channel) = stream_to {
+        if !thinking.is_empty() {
+            let _ = channel.send(ChatStreamEvent::Thinking {
+                content: thinking.clone(),
+            });
+        }
+        if !content.is_empty() {
+            let _ = channel.send(ChatStreamEvent::Chunk {
+                content: content.clone(),
+            });
+        }
+    }
+
+    if content.trim().is_empty() && thinking.trim().is_empty() {
+        if let Some(fr) = finish_reason {
+            return Err(format!(
+                "Provider returned an empty response (finish_reason: {}).",
+                fr
+            ));
+        }
+        return Err("Provider returned an empty response.".to_string());
+    }
+
+    Ok((content, thinking))
+}
+
+fn extract_gemini_parts(data: &Value) -> (String, String, Option<String>) {
+    let block_reason = data
+        .get("promptFeedback")
+        .and_then(|p| p.get("blockReason"))
+        .and_then(|b| b.as_str())
+        .map(String::from);
+
+    let candidate = data.get("candidates").and_then(|c| c.get(0));
+    let finish_reason = candidate
+        .and_then(|c| c.get("finishReason"))
+        .and_then(|r| r.as_str())
+        .map(String::from);
+
+    let mut content = String::new();
+    let mut thinking = String::new();
+
+    if let Some(parts) = candidate
+        .and_then(|c| c.get("content"))
+        .and_then(|c| c.get("parts"))
+        .and_then(|p| p.as_array())
+    {
+        for part in parts {
+            let text = part.get("text").and_then(|t| t.as_str()).unwrap_or("");
+            if text.is_empty() {
+                continue;
+            }
+            let is_thought = part
+                .get("thought")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            if is_thought {
+                thinking.push_str(text);
+            } else {
+                content.push_str(text);
+            }
+        }
+    }
+
+    let reason = block_reason.or(finish_reason);
+    (content, thinking, reason)
 }
 
 async fn call_gemini(
@@ -396,38 +731,30 @@ async fn call_gemini(
     history: &[ChatMessage],
     query: &str,
     temperature: f64,
-    max_tokens: u32,
-) -> Result<String, String> {
+    stream_to: Option<&Channel<ChatStreamEvent>>,
+) -> Result<(String, String), String> {
     let selected_model = if model.trim().is_empty() {
-        "gemini-1.5-flash"
+        DEFAULT_GEMINI_MODEL
     } else {
         model.trim()
     };
-    let endpoint = format!(
-        "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent",
-        selected_model
-    );
 
-    let mut contents: Vec<Value> = history
-        .iter()
-        .rev()
-        .take(10)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .filter(|h| !h.content.is_empty())
-        .map(|h| {
-            let role = if h.role == "assistant" {
-                "model"
-            } else {
-                "user"
-            };
-            json!({ "role": role, "parts": [{ "text": h.content }] })
-        })
-        .collect();
-    contents.push(json!({ "role": "user", "parts": [{ "text": query }] }));
+    let should_stream = stream_to.is_some();
+    let endpoint = if should_stream {
+        format!(
+            "https://generativelanguage.googleapis.com/v1beta/models/{}:streamGenerateContent?alt=sse",
+            selected_model
+        )
+    } else {
+        format!(
+            "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent",
+            selected_model
+        )
+    };
 
-    let client = http_client(120)?;
+    let contents = normalize_gemini_contents(history, query);
+
+    let client = http_client(180)?;
     let resp = client
         .post(endpoint)
         .header("x-goog-api-key", api_key)
@@ -436,7 +763,6 @@ async fn call_gemini(
             "contents": contents,
             "generationConfig": {
                 "temperature": temperature,
-                "maxOutputTokens": max_tokens.max(32),
             }
         }))
         .send()
@@ -450,24 +776,98 @@ async fn call_gemini(
         return Err(format!("Gemini API error ({}): {}", status, clipped));
     }
 
+    let content_type = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_lowercase();
+
+    if should_stream && content_type.contains("text/event-stream") {
+        let channel = stream_to.expect("checked should_stream");
+        let mut full_content = String::new();
+        let mut full_thinking = String::new();
+        let mut last_reason: Option<String> = None;
+        let mut buffer = String::new();
+        let mut stream = resp.bytes_stream();
+
+        while let Some(chunk_res) = stream.next().await {
+            let bytes = chunk_res.map_err(|e| format!("Gemini stream error: {}", e))?;
+            buffer.push_str(&String::from_utf8_lossy(&bytes));
+            while let Some(pos) = buffer.find('\n') {
+                let line = buffer[..pos].trim().to_string();
+                buffer.drain(..=pos);
+                if line.is_empty() || !line.starts_with("data:") {
+                    continue;
+                }
+                let data_str = line["data:".len()..].trim();
+                if data_str == "[DONE]" {
+                    break;
+                }
+                if let Ok(parsed) = serde_json::from_str::<Value>(data_str) {
+                    let (delta_content, delta_thinking, reason) = extract_gemini_parts(&parsed);
+                    if reason.is_some() {
+                        last_reason = reason;
+                    }
+                    if !delta_thinking.is_empty() {
+                        full_thinking.push_str(&delta_thinking);
+                        let _ = channel.send(ChatStreamEvent::Thinking {
+                            content: delta_thinking,
+                        });
+                    }
+                    if !delta_content.is_empty() {
+                        full_content.push_str(&delta_content);
+                        let _ = channel.send(ChatStreamEvent::Chunk {
+                            content: delta_content,
+                        });
+                    }
+                }
+            }
+        }
+
+        if full_content.trim().is_empty() && full_thinking.trim().is_empty() {
+            if let Some(reason) = last_reason {
+                return Err(format!(
+                    "Gemini API returned an empty response (reason: {}).",
+                    reason
+                ));
+            }
+            return Err("Gemini API returned an empty response.".to_string());
+        }
+
+        return Ok((full_content, full_thinking));
+    }
+
     let data: Value = resp
         .json()
         .await
         .map_err(|e| format!("Invalid Gemini JSON: {}", e))?;
-    let parts = data
-        .get("candidates")
-        .and_then(|c| c.get(0))
-        .and_then(|c| c.get("content"))
-        .and_then(|c| c.get("parts"))
-        .and_then(|p| p.as_array())
-        .ok_or_else(|| "Gemini API returned no candidates".to_string())?;
+    let (content, thinking, reason) = extract_gemini_parts(&data);
 
-    let text = parts
-        .iter()
-        .filter_map(|p| p.get("text").and_then(|t| t.as_str()))
-        .collect::<Vec<_>>()
-        .join("\n");
-    Ok(text)
+    if let Some(channel) = stream_to {
+        if !thinking.is_empty() {
+            let _ = channel.send(ChatStreamEvent::Thinking {
+                content: thinking.clone(),
+            });
+        }
+        if !content.is_empty() {
+            let _ = channel.send(ChatStreamEvent::Chunk {
+                content: content.clone(),
+            });
+        }
+    }
+
+    if content.trim().is_empty() && thinking.trim().is_empty() {
+        if let Some(r) = reason {
+            return Err(format!(
+                "Gemini API returned an empty response (reason: {}).",
+                r
+            ));
+        }
+        return Err("Gemini API returned no candidates".to_string());
+    }
+
+    Ok((content, thinking))
 }
 
 async fn call_ollama_chat(
@@ -475,9 +875,8 @@ async fn call_ollama_chat(
     model: &str,
     messages: &[Value],
     temperature: f64,
-    max_tokens: u32,
     stream_to: Option<&Channel<ChatStreamEvent>>,
-) -> Result<String, String> {
+) -> Result<(String, String), String> {
     let should_stream = stream_to.is_some();
     let client = http_client(180)?;
     let resp = client
@@ -489,7 +888,6 @@ async fn call_ollama_chat(
             "options": {
                 "temperature": temperature,
                 "num_ctx": 8192,
-                "num_predict": max_tokens.max(32),
                 "top_p": 0.9,
             }
         }))
@@ -515,6 +913,7 @@ async fn call_ollama_chat(
 
     if let Some(channel) = stream_to {
         let mut full_content = String::new();
+        let mut full_thinking = String::new();
         let mut buffer = String::new();
         let mut stream = resp.bytes_stream();
         while let Some(chunk_res) = stream.next().await {
@@ -527,6 +926,18 @@ async fn call_ollama_chat(
                     continue;
                 }
                 if let Ok(data) = serde_json::from_str::<Value>(&line) {
+                    if let Some(thought) = data
+                        .get("message")
+                        .and_then(|m| m.get("thinking"))
+                        .and_then(|c| c.as_str())
+                    {
+                        if !thought.is_empty() {
+                            full_thinking.push_str(thought);
+                            let _ = channel.send(ChatStreamEvent::Thinking {
+                                content: thought.to_string(),
+                            });
+                        }
+                    }
                     if let Some(token) = data
                         .get("message")
                         .and_then(|m| m.get("content"))
@@ -544,6 +955,18 @@ async fn call_ollama_chat(
         }
         if !buffer.trim().is_empty() {
             if let Ok(data) = serde_json::from_str::<Value>(buffer.trim()) {
+                if let Some(thought) = data
+                    .get("message")
+                    .and_then(|m| m.get("thinking"))
+                    .and_then(|c| c.as_str())
+                {
+                    if !thought.is_empty() {
+                        full_thinking.push_str(thought);
+                        let _ = channel.send(ChatStreamEvent::Thinking {
+                            content: thought.to_string(),
+                        });
+                    }
+                }
                 if let Some(token) = data
                     .get("message")
                     .and_then(|m| m.get("content"))
@@ -558,19 +981,35 @@ async fn call_ollama_chat(
                 }
             }
         }
-        return Ok(full_content);
+        if full_thinking.is_empty() && full_content.contains("<think>") {
+            let (tag_thinking, clean_content) = extract_think_tags(&full_content);
+            return Ok((clean_content, tag_thinking));
+        }
+        return Ok((full_content, full_thinking));
     }
 
     let data: Value = resp
         .json()
         .await
         .map_err(|e| format!("Invalid Ollama response: {}", e))?;
-    Ok(data
+    let mut content = data
         .get("message")
         .and_then(|m| m.get("content"))
         .and_then(|c| c.as_str())
         .unwrap_or("")
-        .to_string())
+        .to_string();
+    let mut thinking = data
+        .get("message")
+        .and_then(|m| m.get("thinking"))
+        .and_then(|c| c.as_str())
+        .unwrap_or("")
+        .to_string();
+    if thinking.is_empty() && content.contains("<think>") {
+        let (tag_thinking, clean_content) = extract_think_tags(&content);
+        thinking = tag_thinking;
+        content = clean_content;
+    }
+    Ok((content, thinking))
 }
 
 /// Checks local Ollama connectivity and returns available models.
@@ -697,7 +1136,7 @@ pub async fn ai_models(
     Ok(Vec::new())
 }
 
-/// Executes an AI chat request against Ollama (streaming), OpenAI/compatible, Gemini, or built-in fallback.
+/// Executes an AI chat request against Ollama, OpenAI/compatible, or Gemini with streaming.
 #[tauri::command]
 pub async fn ai_chat(
     request: ChatRequest,
@@ -714,7 +1153,6 @@ pub async fn ai_chat(
     let ollama_url = normalize_ollama_url(request.settings.ollama_url.as_deref());
     let api_key = request.settings.api_key.as_deref().unwrap_or("").trim();
     let api_base_url = request.settings.api_base_url.as_deref();
-    let max_output_tokens = request.settings.max_output_tokens.unwrap_or(180);
     let temperature = request.settings.temperature.unwrap_or(0.7);
     let max_context = request.settings.max_context_notes.unwrap_or(10);
     let system_prompt =
@@ -722,13 +1160,21 @@ pub async fn ai_chat(
             "You are Flint AI, a helpful assistant with access to the user's note vault.",
         );
 
-    let memory = build_memory(
-        &request.notes,
-        request.active_note_id.as_deref(),
-        &request.query,
-        max_context,
-        &request.open_note_ids,
-    );
+    let memory = match request
+        .rag_context
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(rag) => rag.to_string(),
+        None => build_memory(
+            &request.notes,
+            request.active_note_id.as_deref(),
+            &request.query,
+            max_context,
+            &request.open_note_ids,
+        ),
+    };
     let edit_request = is_note_edit_request(&request.query);
 
     let mut resolved_model = model.to_string();
@@ -739,6 +1185,7 @@ pub async fn ai_chat(
         } else {
             return Ok(ChatResponse {
                 content: String::new(),
+                thinking: None,
                 used_ollama: false,
                 actions: None,
                 error: Some(format!(
@@ -761,7 +1208,7 @@ pub async fn ai_chat(
         build_edit_prompt(system_prompt, &memory, &request.query)
     } else {
         format!(
-            "{}\n\n{}\n\nAnswer concisely using the vault context.",
+            "{}\n\n{}\n\nAnswer helpfully and concisely using the vault context.",
             system_prompt, memory
         )
     };
@@ -777,27 +1224,22 @@ pub async fn ai_chat(
         .into_iter()
         .rev()
     {
-        messages.push(json!({ "role": h.role, "content": h.content }));
+        if !h.content.trim().is_empty() {
+            messages.push(json!({ "role": h.role, "content": h.content }));
+        }
     }
     messages.push(json!({ "role": "user", "content": request.query }));
 
-    let provider_result: Result<String, String> = match provider.as_str() {
+    let stream_channel = if edit_request { None } else { Some(&on_event) };
+
+    let provider_result: Result<(String, String), String> = match provider.as_str() {
         "ollama" => {
             let temp = if edit_request {
                 temperature.min(0.3)
             } else {
                 temperature
             };
-            let stream_channel = if edit_request { None } else { Some(&on_event) };
-            call_ollama_chat(
-                &ollama_url,
-                model,
-                &messages,
-                temp,
-                max_output_tokens,
-                stream_channel,
-            )
-            .await
+            call_ollama_chat(&ollama_url, model, &messages, temp, stream_channel).await
         }
         "openai" | "openrouter" | "nvidia-nim" | "openai-compatible" => {
             if api_key.is_empty() {
@@ -815,7 +1257,7 @@ pub async fn ai_chat(
                     model,
                     &messages,
                     temp,
-                    max_output_tokens,
+                    stream_channel,
                 )
                 .await
             }
@@ -836,7 +1278,7 @@ pub async fn ai_chat(
                     &request.history,
                     &request.query,
                     temp,
-                    max_output_tokens,
+                    stream_channel,
                 )
                 .await
             }
@@ -845,7 +1287,14 @@ pub async fn ai_chat(
     };
 
     match provider_result {
-        Ok(raw_text) => {
+        Ok((raw_text, raw_thinking)) => {
+            let thinking_trimmed = raw_thinking.trim().to_string();
+            let thinking_opt = if thinking_trimmed.is_empty() {
+                None
+            } else {
+                Some(thinking_trimmed)
+            };
+
             if edit_request {
                 let payload = extract_json_object(&raw_text);
                 let actions = payload
@@ -869,15 +1318,17 @@ pub async fn ai_chat(
                 }
                 Ok(ChatResponse {
                     content: summary,
+                    thinking: thinking_opt,
                     used_ollama: true,
                     actions: Some(actions),
                     error: None,
                 })
             } else {
                 let trimmed = raw_text.trim().to_string();
-                if trimmed.is_empty() {
+                if trimmed.is_empty() && thinking_opt.is_none() {
                     Ok(ChatResponse {
                         content: String::new(),
+                        thinking: None,
                         used_ollama: false,
                         actions: None,
                         error: Some("Provider returned an empty response.".to_string()),
@@ -885,6 +1336,7 @@ pub async fn ai_chat(
                 } else {
                     Ok(ChatResponse {
                         content: trimmed,
+                        thinking: thinking_opt,
                         used_ollama: true,
                         actions: None,
                         error: None,
@@ -894,6 +1346,7 @@ pub async fn ai_chat(
         }
         Err(err) => Ok(ChatResponse {
             content: String::new(),
+            thinking: None,
             used_ollama: false,
             actions: None,
             error: Some(err),
@@ -947,6 +1400,76 @@ mod tests {
     }
 
     #[test]
+    fn extracts_think_tags_cleanly() {
+        let raw = "<think>Step 1: check note\nStep 2: summarize</think>\nHere is the answer.";
+        let (thinking, content) = extract_think_tags(raw);
+        assert_eq!(thinking, "Step 1: check note\nStep 2: summarize");
+        assert_eq!(content, "Here is the answer.");
+
+        let unclosed = "<think>Still thinking";
+        let (t2, c2) = extract_think_tags(unclosed);
+        assert_eq!(t2, "Still thinking");
+        assert_eq!(c2, "");
+
+        let plain = "No tags here";
+        let (t3, c3) = extract_think_tags(plain);
+        assert_eq!(t3, "");
+        assert_eq!(c3, "No tags here");
+    }
+
+    #[test]
+    fn extracts_openai_reasoning_and_content() {
+        let delta = json!({
+            "delta": {
+                "reasoning_content": "Let me think",
+                "content": "Final answer"
+            }
+        });
+        let (content, thinking) = extract_openai_choice_parts(&delta);
+        assert_eq!(content, "Final answer");
+        assert_eq!(thinking, "Let me think");
+
+        let message = json!({
+            "message": {
+                "reasoning": "Alternate reasoning key",
+                "content": null
+            }
+        });
+        let (c2, t2) = extract_openai_choice_parts(&message);
+        assert_eq!(c2, "");
+        assert_eq!(t2, "Alternate reasoning key");
+    }
+
+    #[test]
+    fn normalizes_gemini_alternating_history() {
+        let history = vec![
+            ChatMessage {
+                role: "assistant".to_string(),
+                content: "Orphan model message".to_string(),
+            },
+            ChatMessage {
+                role: "user".to_string(),
+                content: "First".to_string(),
+            },
+            ChatMessage {
+                role: "user".to_string(),
+                content: "Second".to_string(),
+            },
+            ChatMessage {
+                role: "assistant".to_string(),
+                content: "Reply".to_string(),
+            },
+        ];
+        let contents = normalize_gemini_contents(&history, "Follow up");
+        assert_eq!(contents.len(), 3);
+        assert_eq!(contents[0]["role"], "user");
+        assert_eq!(contents[0]["parts"][0]["text"], "First\n\nSecond");
+        assert_eq!(contents[1]["role"], "model");
+        assert_eq!(contents[2]["role"], "user");
+        assert_eq!(contents[2]["parts"][0]["text"], "Follow up");
+    }
+
+    #[test]
     fn serializes_chat_request_and_response_camel_case() {
         let req_json = json!({
             "query": "Summarize",
@@ -956,25 +1479,27 @@ mod tests {
                 "provider": "ollama",
                 "model": "llama3.2",
                 "ollamaUrl": "http://127.0.0.1:11434",
-                "maxOutputTokens": 256,
                 "temperature": 0.5,
                 "maxContextNotes": 5
             },
             "history": [],
-            "openNoteIds": ["n1"]
+            "openNoteIds": ["n1"],
+            "ragContext": "Retrieved note snippet"
         });
         let req: ChatRequest = serde_json::from_value(req_json).expect("deserialize ChatRequest");
         assert_eq!(req.active_note_id.as_deref(), Some("n1"));
-        assert_eq!(req.settings.max_output_tokens, Some(256));
+        assert_eq!(req.rag_context.as_deref(), Some("Retrieved note snippet"));
 
         let resp = ChatResponse {
             content: "Ok".to_string(),
+            thinking: Some("Reasoning".to_string()),
             used_ollama: true,
             actions: None,
             error: None,
         };
         let serialized = serde_json::to_value(&resp).expect("serialize ChatResponse");
         assert_eq!(serialized["usedOllama"], true);
+        assert_eq!(serialized["thinking"], "Reasoning");
         assert!(serialized.get("actions").is_none());
     }
 
@@ -995,13 +1520,14 @@ mod tests {
                     ollama_url: None,
                     api_key: None,
                     api_base_url: None,
-                    max_output_tokens: Some(128),
+                    max_output_tokens: None,
                     temperature: Some(0.5),
                     max_context_notes: Some(4),
                     system_prompt: None,
                 },
                 history: vec![],
                 open_note_ids: vec!["n1".to_string()],
+                rag_context: None,
             };
             let tx = tauri::ipc::Channel::new(|_| Ok(()));
             let res = ai_chat(req, tx).await.expect("ai_chat result");
